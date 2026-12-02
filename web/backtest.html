@@ -126,7 +126,7 @@
                 <fieldset class="bt-group" data-mode="carteira" hidden>
                     <legend>Alocação</legend>
                     <div class="bt-fields">
-                        <label class="field" data-mode="carteira" hidden><span>Alocação <span class="tip" tabindex="0" data-tip="Máx. de ativos: compra enquanto houver caixa, com um limite de ativos diferentes. Metas por classe: cada classe (a mesma da Carteira) só compra até a sua meta em % do patrimônio, sem limite de ativos, como na carteira 60/40." aria-label="Ajuda: Máx. de ativos: compra enquanto houver caixa, com um limite de ativos diferentes. Metas por classe: cada classe (a mesma da Carteira) só compra até a sua meta em % do patrimônio, sem limite de ativos, como na carteira 60/40.">?</span></span>
+                        <label class="field" data-mode="carteira" hidden><span>Alocação <span class="tip" tabindex="0" data-tip="Máx. de ativos: compra enquanto houver caixa, com um limite de ativos diferentes. Metas por classe: cada classe (a mesma da Carteira) só compra até a sua meta em % do patrimônio, sem limite de ativos, como numa carteira 50% ações e 50% internacionais." aria-label="Ajuda: Máx. de ativos: compra enquanto houver caixa, com um limite de ativos diferentes. Metas por classe: cada classe (a mesma da Carteira) só compra até a sua meta em % do patrimônio, sem limite de ativos, como numa carteira 50% ações e 50% internacionais.">?</span></span>
                         <select id="pfAlloc" class="select">
                             <option value="ativos">Máx. de ativos</option>
                             <option value="classes" selected>Metas por classe</option>
@@ -136,7 +136,7 @@
                         <input type="number" id="pfMaxAssets" class="select" min="1" max="100" step="1" value="10" inputmode="numeric">
                     </label>
                         <label class="field" data-mode="carteira" data-alloc="classes" hidden><span>Ações (%)</span>
-                        <input type="number" id="pfMeta_acoes" class="select" min="0" max="100" step="5" value="60" inputmode="decimal">
+                        <input type="number" id="pfMeta_acoes" class="select" min="0" max="100" step="5" value="50" inputmode="decimal">
                     </label>
                         <label class="field" data-mode="carteira" data-alloc="classes" hidden><span>Fundos imob. (%)</span>
                         <input type="number" id="pfMeta_fundos" class="select" min="0" max="100" step="5" value="0" inputmode="decimal">
@@ -145,7 +145,7 @@
                         <input type="number" id="pfMeta_etfs" class="select" min="0" max="100" step="5" value="0" inputmode="decimal">
                     </label>
                         <label class="field" data-mode="carteira" data-alloc="classes" hidden><span>Internacionais (%)</span>
-                        <input type="number" id="pfMeta_internacionais" class="select" min="0" max="100" step="5" value="40" inputmode="decimal">
+                        <input type="number" id="pfMeta_internacionais" class="select" min="0" max="100" step="5" value="50" inputmode="decimal">
                     </label>
                     </div>
                 </fieldset>

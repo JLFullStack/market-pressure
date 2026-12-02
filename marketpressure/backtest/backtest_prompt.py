@@ -152,6 +152,14 @@ ao ano) e numa alta forte do Brasil (2023–25). Quedas de quase 40% aconteceram
 (15%: 16,8%; 20%: 15,2%), porque poucas posições — ainda mais com 1,5x nas compras com prioridade — passam a decidir tudo.
   - **Classes**: 60/40 ganhou de 100% ações em 8 de 8 inícios; só ações perdeu do BOVA11 desde 2021 e caiu até −53,5%. \
 Só internacionais foi estável, mas com poucas compras e ajudado pelo dólar.
+  - **Metas por classe** (dezembro de 2026; todos os tipos, fatia 10%, Indicação, IR e CDI, 10/2017–12/2026): com \
+muitas ações (100/0 a 70/30) a carteira rendeu menos (13,8–15,6% ao ano de mediana nos inícios até o fim) e caiu mais \
+(até −51,5%); de 50/50 a 0/100 as medianas ficaram parecidas (18,4–19,5%), com queda menor (−36 a −40%). 50/50 deu \
+20,9% ao ano líquido no período inteiro (60/40: 17,7%) e ganhou da 60/40 em 6 de 8 inícios e 5 de 7 janelas de 3 anos; \
+40/60 só em 5 de 8 e 3 de 7. Carteiras vizinhas oscilam sem ordem (70/30 abaixo de 80/20): dependência de caminho. \
+Acima de 50% em internacionais o retorno parou de subir e cresce o risco de um ano ruim (0/100: −19% em 2022). A \
+década favoreceu os EUA e o dólar. 10–20% em fundos imobiliários ou 10% em ETFs Brasil não melhoraram de forma \
+consistente.
   - **Indicação do Screener ligada x desligada**: ligada ganhou em 6 de 8 inícios (mediana de cerca de +4 pontos ao ano) \
 e teve queda máxima menor; perdeu pouco nos inícios de alta forte (2023 e 2024). Ainda não testada em janelas.
   - **Venda parcial quando a alta perde força** (outubro de 2026; 60/40, fatia 10%, Indicação ligada): **inconclusivo, o \
