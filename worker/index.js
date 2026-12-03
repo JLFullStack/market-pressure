@@ -13,6 +13,8 @@
 //   /auth/*          login, sessão e contas (auth.js).
 //   /notify/*        notificações pelo Telegram (notify.js): o token do bot (segredo
 //                    TELEGRAM_BOT_TOKEN) fica aqui; teste para o próprio chat e o envio diário.
+//   scheduled        Cron Trigger (wrangler.jsonc): pede ao GitHub que rode a atualização
+//                    diária nos horários dela (agenda.js), no lugar do schedule do Actions.
 //
 // Permissões. O Python roda no navegador, que não é confiável, então valem as daqui:
 //   qualquer usuário  as próprias tabelas; lê as comuns; candles, CDI e proventos pelo /proxy.
@@ -27,6 +29,7 @@
 // o token de serviço (segredo SERVICE_TOKEN) e só usa /proxy, as tabelas comuns do /db e o /notify/send. Por isso o wrangler.jsonc tem run_worker_first (sem ele, os
 // arquivos de dist/ seriam servidos sem passar por aqui).
 
+import { dispatchUpdate } from "./agenda.js";
 import { currentUser, handleAuth } from "./auth.js";
 import { handleNotify } from "./notify.js";
 import { SCHEMA, isShared } from "./schema.js";
@@ -78,6 +81,11 @@ export default {
             return json(500, { message: `erro interno: ${err.message}` });
         }
         return env.ASSETS.fetch(request);
+    },
+
+    // Cron Trigger: dispara o workflow da atualização diária (agenda.js).
+    async scheduled(controller, env, ctx) {
+        ctx.waitUntil(dispatchUpdate(env, controller.cron).catch(err => console.error("atualização diária não disparada", err)));
     },
 };
 

@@ -20,5 +20,17 @@
   ],
   // Domínio próprio: depois que lucasaraujo.dev.br estiver ativo no Cloudflare.
   "routes": [{ "pattern": "marketpressure.lucasaraujo.dev.br", "custom_domain": true }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Atualização diária (worker/agenda.js): o Worker dispara o workflow do GitHub nos horários dele,
+  // porque o schedule do Actions atrasa e descarta execuções. Em UTC; dia da semana por nome (no
+  // Cloudflare 1 = domingo). Os mesmos horários de .github/workflows/atualizacao-diaria.yml.
+  // Segredo GITHUB_DISPATCH_TOKEN (token fine-grained deste repositório, Actions: Read and write).
+  "triggers": {
+    "crons": [
+      "30 21 * * MON-FRI",       // 18:30 em Brasília, depois do fechamento
+      "7,37 13-20 * * MON-FRI",  // pregão: 10:07 a 17:37 em Brasília, a cada 30 min
+      "7 11 * * TUE-SAT"         // 08:07 em Brasília: candle do dia anterior completo no Yahoo
+    ]
+  },
+  "vars": { "GITHUB_REPO": "JLFullStack/market-pressure" }
 }

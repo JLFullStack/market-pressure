@@ -332,3 +332,51 @@ test("favoritos: a atualização lê só as listas de quem ligou o aviso e envia
     assert.deepEqual(JSON.parse(stored(`${ids.alice}/watchlist_alerts`)), quiet);
     assert.equal((await call("POST", "/notify/user", { bearer: SERVICE_TOKEN, body: { user: ids.alice, text: "" } })).status, 400);
 });
+
+test("Cron Trigger: dispara o workflow da atualização diária no GitHub", async () => {
+    const waits = [];
+    const ctx = { waitUntil: (p) => waits.push(p) };
+    const controller = { cron: "7,37 13-20 * * MON-FRI", scheduledTime: Date.now() };
+    // Sem o token, nada sai.
+    upstream.length = 0;
+    await worker.scheduled(controller, env, ctx);
+    await Promise.all(waits);
+    assert.equal(upstream.length, 0);
+    // Com o token: um POST de workflow_dispatch na branch main, com o token só no cabeçalho.
+    const withToken = { ...env, GITHUB_DISPATCH_TOKEN: "segredo-github", GITHUB_REPO: "dono/repo" };
+    const sent = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = async (target, init = {}) => {
+        sent.push({ url: String(target), init });
+        return new Response(null, { status: 204 });
+    };
+    try {
+        waits.length = 0;
+        await worker.scheduled(controller, withToken, ctx);
+        assert.equal(await waits[0], true);
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].url, "https://api.github.com/repos/dono/repo/actions/workflows/atualizacao-diaria.yml/dispatches");
+        assert.equal(sent[0].init.method, "POST");
+        assert.equal(sent[0].init.headers.Authorization, "Bearer segredo-github");
+        assert.deepEqual(JSON.parse(sent[0].init.body), { ref: "main" });
+        // Recusa do GitHub: não quebra o Worker, só registra.
+        globalThis.fetch = async () => Response.json({ message: "Bad credentials" }, { status: 401 });
+        waits.length = 0;
+        await worker.scheduled(controller, withToken, ctx);
+        assert.equal(await waits[0], false);
+    } finally {
+        globalThis.fetch = original;
+    }
+});
+
+test("Cron Trigger: os horários do Worker são os do workflow", async () => {
+    const { readFileSync } = await import("node:fs");
+    const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+    const workflow = readFileSync(new URL("../.github/workflows/atualizacao-diaria.yml", import.meta.url), "utf8");
+    const days = { "MON-FRI": "1-5", "TUE-SAT": "2-6" };
+    const worker = [...wrangler.matchAll(/^\s*"([0-9,\- *]+ (MON-FRI|TUE-SAT))"/gm)]
+        .map(([, cron, d]) => cron.replace(d, days[d]));
+    const github = [...workflow.matchAll(/- cron: "([^"]+)"/g)].map(m => m[1]);
+    assert.ok(worker.length >= 3);
+    assert.deepEqual(worker.sort(), github.sort());
+});
