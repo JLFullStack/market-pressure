@@ -190,10 +190,8 @@ def _rankings():
     renovado (na versão publicada é ela que vale)."""
     job = screener.scan_job
     try:
-        job._reload()
-        if not job.scan:
-            return []
-        return job.payload("padrao", st.screener_kinds(st.load()))["views"][SETUP_MODE]["rankings"]
+        payload = job.current("padrao", st.screener_kinds(st.load()))
+        return payload["views"][SETUP_MODE]["rankings"] if payload else []
     except Exception:
         log.warning("ranking indisponível para a análise da carteira", exc_info=True)
         return []
@@ -202,15 +200,17 @@ def _rankings():
 def _clones():
     """{ticker: (ETF mais líquido de que ele é clone, preço no fechamento)} na varredura atual
     (screener.mark_duplicates: o clone fica fora do ranking), ou {} sem varredura."""
-    scan = screener.scan_job.scan or {}
-    return {a["ticker"]: (a["duplicateOf"], (a.get(SETUP_MODE) or {}).get("price"))
-            for a in scan.get("analyses") or () if a.get("duplicateOf")}
+    try:
+        return screener.scan_job.clones()
+    except Exception:
+        log.warning("clones de ETF indisponíveis para a análise da carteira", exc_info=True)
+        return {}
 
 
 def _scan_day():
     """Dia do último pregão fechado da varredura (base do ranking), ou None."""
     try:
-        return screener.scan_job.payload("padrao")["views"][SETUP_MODE]["refDate"]
+        return screener.scan_job.current("padrao", st.screener_kinds(st.load()))["views"][SETUP_MODE]["refDate"]
     except Exception:
         log.warning("data da varredura indisponível para a análise da carteira", exc_info=True)
         return None

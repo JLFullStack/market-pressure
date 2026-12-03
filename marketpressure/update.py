@@ -13,6 +13,12 @@ e não é salvo) e a varredura salva inclui o candle em andamento, como a feita 
 - Local: sem essas variáveis, usa o banco em data/ e as fontes direto (o servidor local também
   faz isto sozinho, ver server.daily_update).
 
+Para o site abrir rápido, grava também o que todos os usuários leem prontos: o ranking pronto
+(tabela scan_ready, junto com a varredura), o candle do dia de cada ativo do universo durante o
+pregão (live_quotes: a Carteira usa este em vez de pedir ao Yahoo) e, uma vez por dia, os
+proventos anunciados na B3 de todo o universo (proventos_universe). Quem quer o valor de agora
+clica em "Atualizar cotações" na Carteira.
+
 Depois de salvar a varredura, envia pelo Telegram o aviso do ranking (screener/ranking_alert.py) a
 quem o ligou na aba Configurações e o aviso dos favoritos (carteira/favoritos_alerta.py) a cada um
 que o ligou, sobre a própria lista: publicado, pelo Worker (que guarda o token do bot e entrega só as
@@ -40,6 +46,7 @@ def run():
     from .comum import market_data  # depois de use_remote: o screener lê o banco ao ser importado
     from .screener import screener
 
+    market_data.record_live_quotes()   # o candle do dia de cada histórico buscado, para live_quotes
     for ticker, market in EXTRA_HISTORIES:
         try:
             market_data.raw_history(ticker, market)
@@ -57,7 +64,21 @@ def run():
     scan = screener.run_scan(progress)
     screener.write_scan(scan)
     log.info("varredura salva: %d ativos analisados, %d falhas", len(scan["analyses"]), len(scan["failures"]))
+    try:
+        # Só os ativos analisados (acima do piso de liquidez) e os da carteira fora do universo.
+        keep = {a["ticker"] for a in scan["analyses"]} | {t for t, _ in EXTRA_HISTORIES}
+        saved = market_data.save_live_quotes(keep)
+        if saved:
+            log.info("cotações do dia salvas: %d ativos", saved)
+        else:
+            log.info("sem pregão aberto: cotações do dia não gravadas")
+    except Exception:
+        log.warning("não foi possível salvar as cotações do dia", exc_info=True)
     notify(scan)
+    try:
+        log.info("proventos da B3 do universo: %s", market_data.update_shared_proventos(scan["analyses"]))
+    except Exception:
+        log.warning("não foi possível atualizar os proventos da B3 do universo", exc_info=True)
     return scan
 
 

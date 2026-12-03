@@ -139,19 +139,39 @@ def price_on(ticker, market, day):
     return out
 
 
-def load_histories(portfolio):
-    """Cotações da carteira (em paralelo), do BOVA11 e, se houver ativo fora da B3, do câmbio."""
+def quote_requests(portfolio):
+    """(ticker, mercado) dos históricos que a análise usa: BOVA11, os ativos e, se houver ativo
+    fora da B3, o câmbio."""
     tickers = list(dict.fromkeys(t["ticker"] for t in portfolio["transactions"]))
     requests = [(BENCHMARK, "b3")] + [(t, market_of(portfolio, t)) for t in tickers]
     if any(market_of(portfolio, t) != "b3" for t in tickers):
         requests.append((FX, "fx"))
+    return requests
+
+
+def load_tables(portfolio):
+    """Tabelas que carregar a carteira lê (históricos salvos fora do cache em memória, cotações do
+    dia e CDI), para lê-las numa só consulta (database.prefetched)."""
+    return market_data.live_quote_tables(quote_requests(portfolio)) + market_data.cdi_tables()
+
+
+def load_histories(portfolio):
+    """Cotações da carteira (em paralelo), do BOVA11 e, se houver ativo fora da B3, do câmbio."""
     histories, failed = {}, []
-    for (t, _), hist, err in runtime.run_all(lambda r: quote_history(*r), requests):
+    for (t, _), hist, err in runtime.run_all(lambda r: quote_history(*r), quote_requests(portfolio)):
         if err is None:
             histories[t] = hist
         else:
             failed.append(f"{t} ({err})")
     return histories, failed
+
+
+def quotes_at(portfolio):
+    """Quando foi buscada a cotação do dia mais antiga em uso (ms), ou None (só pregões fechados).
+    No site, normalmente a hora da última atualização automática (market_data.prefer_saved)."""
+    times = [market_data.quoted_at(t, m) for t, m in quote_requests(portfolio)]
+    times = [t for t in times if t]
+    return int(min(times) * 1000) if times else None
 
 
 def load_cdi(portfolio, histories):
@@ -191,18 +211,20 @@ def full_analysis(portfolio, reuse=False):
             hit = _analysis_cache.get(portfolio["id"])
         if hit and hit[0] == signature:
             return hit[1]
-    histories, failed = load_histories(portfolio)
-    try:
-        rates = load_cdi(portfolio, histories)
-    except Exception as err:
-        rates = []
-        failed.append(f"CDI ({err})")
+    with db.prefetched(load_tables(portfolio)):
+        histories, failed = load_histories(portfolio)
+        try:
+            rates = load_cdi(portfolio, histories)
+        except Exception as err:
+            rates = []
+            failed.append(f"CDI ({err})")
     classes = {t: a.get("class") for t, a in portfolio["assets"].items()}
     analysis = analyze_portfolio(portfolio, histories, rates, strategy=st.asset_rules(strategy, classes))
     bench = histories.get(BENCHMARK)
     analysis["live"] = bool(bench and bench["candles"] and session_in_progress(bench["candles"]))
     analysis["failed"] = failed
     analysis["loadedAt"] = int(time.time() * 1000)
+    analysis["quotesAt"] = quotes_at(portfolio)
     with _analysis_lock:
         _analysis_cache[portfolio["id"]] = (signature, analysis)
     return analysis
@@ -245,8 +267,19 @@ def _asset_target_row(i, total):
             "autoTarget": i["autoTarget"], "above": pct > i["target"] + ABOVE_TARGET_TOLERANCE}
 
 
+# Tabelas que a Visão geral lê além das cotações (configurações, avisos de imposto, feriados,
+# lista de ativos): lidas junto com elas numa só consulta.
+PAGE_TABLES = (st.TABLE, st.KINDS_TABLE, tax_alert.TABLE, tax_report.PAYMENTS_TABLE, tax_report.OPENING_TABLE,
+               "holidays", "universe")
+
+
 def analysis_payload(portfolio):
     """O que a Visão geral e a Meta por ativo mostram (os proventos recebidos vêm de receivables)."""
+    with db.prefetched([*PAGE_TABLES, *load_tables(portfolio)]):
+        return _analysis_payload(portfolio)
+
+
+def _analysis_payload(portfolio):
     a = full_analysis(portfolio)
     series = a["series"]
     return {
@@ -256,7 +289,7 @@ def analysis_payload(portfolio):
         "zeroTargets": zero_target_text(portfolio),
         "kpis": a["kpis"], "hasForeign": a["hasForeign"],
         "chart": _chart(series), "patrimony": patrimony_bars(series), "lastDay": series["dates"][-1] if series else None,
-        "live": a["live"], "failed": a["failed"], "loadedAt": a["loadedAt"],
+        "live": a["live"], "failed": a["failed"], "loadedAt": a["loadedAt"], "quotesAt": a["quotesAt"],
         "assetTargets": _asset_target_groups(portfolio, a),
         "taxAlert": tax_alert.status(portfolio, a["open"]),
         "darfAlert": tax_report.due_alert(portfolio),
@@ -327,6 +360,11 @@ def stale_note(stale):
 def receivables(portfolio):
     """Proventos anunciados e ainda não pagos dos ativos da B3, por data de pagamento, e os já
     recebidos (received), que dependem deles."""
+    with db.prefetched(["universe", market_data.PROVENTOS_TABLE, market_data.PROVENTOS_SHARED_TABLE]):
+        return _receivables(portfolio)
+
+
+def _receivables(portfolio):
     tickers = [t for t in dict.fromkeys(tx["ticker"] for tx in portfolio["transactions"])
                if market_of(portfolio, t) == "b3"]
     kinds = market_data.saved_kinds() if tickers else {}
@@ -335,7 +373,7 @@ def receivables(portfolio):
     today = today_iso()
     rows, failed, stale = [], [], []
     for t, data, err in runtime.run_all(lambda t: market_data.proventos(t, kinds.get(t)), tickers):
-        if err is None and kinds.get(t) not in market_data.NO_PROVENTOS_KINDS:
+        if err is None and kinds.get(t) not in market_data.NO_PROVENTOS_KINDS and not data.get("shared"):
             saved[t] = {"saved": today, "events": data["events"]}
         elif err is not None:
             log.warning("proventos anunciados de %s indisponíveis: %s", t, err)

@@ -20,7 +20,9 @@ export const SCHEMA = [
 // o Python não sabe disso. Todos os usuários leem as comuns; só o administrador e a atualização
 // diária gravam nelas (index.js), porque um valor errado ali apareceria para todo mundo.
 // ranking_alerts: o último aviso do ranking pelo Telegram (marketpressure/screener/ranking_alert.py).
+// scan_ready, live_quotes e proventos_universe: o que a atualização automática deixa pronto para
+// o site abrir rápido (ranking pronto, candle do dia e proventos da B3 do universo).
 export const SHARED_TABLES = new Set(["universe", "scan", "scan_failures", "scan_analyses", "crossing_log", "cdi",
-    "ranking_alerts"]);
+    "ranking_alerts", "scan_ready", "live_quotes", "proventos_universe"]);
 export const SHARED_PREFIX = "history_";
 export const isShared = (name) => SHARED_TABLES.has(name) || name.startsWith(SHARED_PREFIX);

@@ -6,6 +6,7 @@ Pyodide): as duas pontas respondem exatamente as mesmas rotas. Lista das rotas e
 contrato em server.py e no CLAUDE.md.
 """
 
+import contextlib
 import logging
 import math
 import re
@@ -151,6 +152,8 @@ def get_scan_prompt(req):
         raise HTTPError(400, "mode deve ser fechamento ou intradiario")
     ticker = valid_ticker(pf.normalize_ticker(req.arg("ticker")))
     job = screener.scan_job
+    if not job.scan:   # no navegador, a varredura completa só é lida quando precisa (ranking pronto)
+        job._reload()
     if not job.scan:
         raise HTTPError(404, "Nenhuma varredura disponível; atualize o ranking.")
     lots = open_lots_for(req.arg("carteira"), {ticker}).get(ticker)
@@ -165,7 +168,9 @@ def get_scan_prompt(req):
 
 @route("GET", "/api/bova")
 def get_bova(req):
-    return screener.bova_kpi(req.arg("mode", "fechamento"))
+    """KPI do BOVA11: no site, o gravado com o ranking pronto pela atualização automática."""
+    mode = req.arg("mode", "fechamento")
+    return screener.scan_job.bova(mode) or screener.bova_kpi(mode)
 
 # endregion
 
@@ -352,10 +357,18 @@ def get_asset_info(req):
     return svc.asset_info(portfolio_of(req), req.arg("ticker"), req.arg("market", "b3"))
 
 
+def live_arg(req):
+    """ao_vivo=1 (botão "Atualizar cotações"): cotações e proventos buscados na fonte agora, em vez
+    dos gravados pela atualização automática (market_data.live_quotes)."""
+    return market_data.live_quotes() if req.arg("ao_vivo") == "1" else contextlib.nullcontext()
+
+
 @route("GET", f"/api/carteira/{PORTFOLIO_ID}/analise")
 def get_analysis(req):
     """Visão geral, com a pressão do recuo das posições no setup (favoritos.with_pressure)."""
-    return favoritos.with_pressure(svc.analysis_payload(portfolio_of(req, needs_entries=True)))
+    portfolio = portfolio_of(req, needs_entries=True)
+    with live_arg(req):
+        return favoritos.with_pressure(svc.analysis_payload(portfolio))
 
 
 @route("GET", f"/api/carteira/{PORTFOLIO_ID}/grafico")
@@ -470,7 +483,9 @@ def get_portfolio_prompt(req):
 
 @route("GET", f"/api/carteira/{PORTFOLIO_ID}/proventos")
 def get_receivables(req):
-    return svc.receivables(portfolio_of(req, needs_entries=True))
+    portfolio = portfolio_of(req, needs_entries=True)
+    with live_arg(req):
+        return svc.receivables(portfolio)
 
 
 @route("POST", f"/api/carteira/{PORTFOLIO_ID}/aporte")

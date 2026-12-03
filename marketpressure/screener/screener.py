@@ -8,10 +8,13 @@ O front-end só escolhe qual das visões prontas mostrar (base × candle de reje
 """
 
 import bisect
+import hashlib
+import json
 import logging
 import math
 import threading
 import time
+from pathlib import Path
 
 from ..comum import cruzamento as cz
 from ..comum import database as db
@@ -867,7 +870,57 @@ def write_scan(scan):
     if any("crossingLog" in a for a in scan["analyses"]):   # registro ao vivo da previsão de cruzamento
         rows = [r for a in scan["analyses"] for r in a.get("crossingLog") or ()]
         tables[cz.LOG_TABLE] = cz.merge_log(cz.read_log(), rows, {a["ticker"] for a in scan["analyses"]})
+    try:
+        tables[READY_TABLE] = [ready_row(scan)]
+    except Exception:
+        log.warning("não foi possível montar o ranking pronto (scan_ready)", exc_info=True)
     db.write_tables(tables)
+
+
+# Ranking pronto (tabela scan_ready): o que o navegador mostra na abertura do Screener sem ler e
+# montar a varredura inteira (scan_analyses, ~2 MB). Só a liquidez padrão com as regras de venda
+# padrão (strategy.DEFAULT_KINDS); outra combinação monta da varredura completa, como antes.
+# READY_VERSION muda com o código que monta o payload: um ranking pronto gravado por outra
+# versão não vale (o site e a atualização podem estar um pouco fora de passo depois de um deploy).
+READY_TABLE = "scan_ready"
+READY_TTL_SECONDS = 300   # o pronto é relido do banco depois disso (a atualização pode ter gravado outro)
+_ROOT = Path(__file__).resolve().parents[1]
+READY_VERSION = hashlib.sha256(b"".join((_ROOT / f).read_bytes() for f in (
+    "screener/screener.py", "comum/core.py", "configuracoes/strategy.py"))).hexdigest()[:12]
+
+
+def _kinds_key(kinds):
+    return READY_VERSION + ":" + json.dumps(dict(sorted((kinds or {}).items())))
+
+
+def ready_row(scan):
+    """A linha da tabela scan_ready da varredura: payload padrão, KPI do BOVA11 e clones de ETF."""
+    bova = {}
+    for mode in MODES:
+        try:
+            bova[mode] = bova_kpi(mode)
+        except Exception as err:
+            log.warning("KPI do BOVA11 (%s) indisponível para o ranking pronto: %s", mode, err)
+    dates = [a["fechamento"]["date"] for a in scan["analyses"] if a.get("fechamento")]
+    clones = {a["ticker"]: [a["duplicateOf"], (a.get("fechamento") or {}).get("price")]
+              for a in scan["analyses"] if a.get("duplicateOf")}
+    payload = scan_payload(scan, "padrao", st.screener_kinds(st.DEFAULT))
+    return {"timestamp": scan["timestamp"], "last_date": max(dates) if dates else None,
+            "kinds": _kinds_key(st.screener_kinds(st.DEFAULT)),
+            "payload": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            "bova": json.dumps(bova, ensure_ascii=False, separators=(",", ":")),
+            "clones": json.dumps(clones, ensure_ascii=False, separators=(",", ":"))}
+
+
+def read_ready():
+    """O ranking pronto salvo: {timestamp, lastDate, kinds, payload, bova, clones}, ou None."""
+    rows = db.read_table(READY_TABLE)
+    if not rows or not rows[0].get("payload"):
+        return None
+    r = rows[0]
+    return {"timestamp": r["timestamp"], "lastDate": r.get("last_date"), "kinds": r["kinds"],
+            "payload": json.loads(r["payload"]), "bova": json.loads(r.get("bova") or "{}"),
+            "clones": json.loads(r.get("clones") or "{}")}
 
 
 def read_scan():
@@ -900,8 +953,10 @@ class ScanJob:
         self.running = False
         self.done = self.total = 0
         self.error = None
-        self.scan = self._read_file()
+        # No navegador a varredura completa (~2 MB) só é lida quando o ranking pronto não serve.
+        self.scan = None if runtime.BROWSER else self._read_file()
         self.payloads = {}  # liquidez escolhida → payload da varredura atual
+        self.ready, self.ready_read = None, 0.0   # ranking pronto (read_ready) e quando foi lido
         self.start = lambda: threading.Thread(target=self._work, daemon=True).start()
 
     @staticmethod
@@ -920,18 +975,76 @@ class ScanJob:
         anterior; essa vale só o TTL, até a próxima atualização trazer o candle."""
         if not self.scan:
             return False
+        dates = [a["fechamento"]["date"] for a in self.scan.get("analyses") or [] if a.get("fechamento")]
+        return self._fresh_at(self.scan["timestamp"], max(dates) if dates else None, now)
+
+    @staticmethod
+    def _fresh_at(timestamp, last_date, now=None):
+        """_fresh de uma varredura feita em timestamp (ms) cuja base "fechamento" chega a
+        last_date (unix; None = sem análises, não há o que esperar)."""
         now = time.time() if now is None else now
-        made = self.scan["timestamp"] / 1000
+        made = timestamp / 1000
         ttl = CONFIG["browserCacheTtlMinutes"] if runtime.BROWSER else CONFIG["cacheTtlMinutes"]
         if now - made < ttl * 60:
             return True
         closed = last_close(now)
-        return made >= closed and not in_session_hours(now) and self._has_day(day_of(closed))
+        has_day = last_date is None or day_of(last_date) >= day_of(closed)
+        return made >= closed and not in_session_hours(now) and has_day
 
-    def _has_day(self, day):
-        """A base "fechamento" da varredura chega até day? (sem análises: não há o que esperar)"""
-        dates = [a["fechamento"]["date"] for a in self.scan.get("analyses") or [] if a.get("fechamento")]
-        return not dates or day_of(max(dates)) >= day
+    def _ready(self):
+        """O ranking pronto, relido do banco a cada READY_TTL_SECONDS."""
+        now = time.time()
+        if now - self.ready_read >= READY_TTL_SECONDS:
+            self.ready_read = now
+            try:
+                self.ready = read_ready()
+            except Exception:
+                log.warning("não foi possível ler o ranking pronto (scan_ready)", exc_info=True)
+        return self.ready
+
+    def _ready_newest(self):
+        """O ranking pronto, se for da varredura mais nova que se conhece (a da memória ou outra)."""
+        r = self._ready()
+        if r and (not self.scan or r["timestamp"] >= self.scan["timestamp"]):
+            return r
+        return None
+
+    def ready_payload(self, liquidity="padrao", kinds=None, fresh_only=False):
+        """O payload pronto para essa liquidez e essas regras de venda, ou None (não há, é de outra
+        combinação ou versão, ou — fresh_only — já venceu)."""
+        r = self._ready_newest()
+        if not r or liquidity != "padrao" or r["kinds"] != _kinds_key(kinds):
+            return None
+        if fresh_only and not self._fresh_at(r["timestamp"], r["lastDate"]):
+            return None
+        return r["payload"]
+
+    def current(self, liquidity="padrao", kinds=None):
+        """O payload mais novo sem varrer: o da memória ainda válido, o pronto ou, sem ele, o da
+        varredura completa salva (relida). None sem varredura."""
+        if not self._fresh():
+            ready = self.ready_payload(liquidity, kinds)
+            if ready:
+                return ready
+            self._reload()
+        return self.payload(liquidity, kinds)
+
+    def clones(self):
+        """{ticker: (ETF de que é clone, preço no fechamento)} da varredura mais nova."""
+        if not self._fresh():
+            r = self._ready_newest()
+            if r:
+                return {t: tuple(v) for t, v in r["clones"].items()}
+            self._reload()
+        return {a["ticker"]: (a["duplicateOf"], (a.get("fechamento") or {}).get("price"))
+                for a in (self.scan or {}).get("analyses") or () if a.get("duplicateOf")}
+
+    def bova(self, mode):
+        """KPI do BOVA11 gravado com o ranking pronto (no navegador, fora do modo ao vivo), ou None."""
+        if not market_data.prefer_saved():
+            return None
+        r = self._ready_newest()
+        return (r or {}).get("bova", {}).get(mode)
 
     def _reload(self):
         """Lê de novo a varredura salva: a atualização (update.py) pode ter gravado uma mais nova
@@ -967,6 +1080,7 @@ class ScanJob:
             log.warning("não foi possível salvar a varredura no banco", exc_info=True)
         with self.lock:
             self.scan, self.payloads, self.error, self.running = scan, {}, None, False
+            self.ready_read = 0.0   # o pronto foi regravado com ela
 
     def fail(self, err):
         log.warning("varredura falhou: %s", err)
@@ -976,12 +1090,14 @@ class ScanJob:
     def status(self, force=False, liquidity="padrao", kinds=None):
         with self.lock:
             if not runtime.SHARED_WRITES:   # usuário comum na versão publicada: só lê a varredura salva
-                if not self._fresh():
-                    self._reload()
-                if self.scan:
-                    return {"state": "done", "scan": self.payload(liquidity, kinds)}
+                payload = self.current(liquidity, kinds)
+                if payload:
+                    return {"state": "done", "scan": payload}
                 return {"state": "error", "message": NO_SAVED_SCAN, "scan": None}
             if not self.running and not force and not self.error and not self._fresh():
+                ready = self.ready_payload(liquidity, kinds, fresh_only=True)
+                if ready:
+                    return {"state": "done", "scan": ready}
                 self._reload()
             if not self.running and (force or not self._fresh()) and not (self.error and not force):
                 self.running, self.done, self.total, self.error = True, 0, 0, None

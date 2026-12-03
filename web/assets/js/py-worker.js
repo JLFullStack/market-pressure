@@ -17,15 +17,15 @@ const ready = (async () => {
     const pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
     const manifest = await (await fetch(new URL("manifest.json", PY_BASE), { cache: "no-store" })).json();
     const dir = "/home/pyodide/marketpressure";
-    pyodide.FS.mkdirTree(dir);
-    await Promise.all(manifest.files.map(async (file) => {
-        const response = await fetch(new URL(`marketpressure/${file}?v=${manifest.version}`, PY_BASE));
-        if (!response.ok) throw new Error(`não foi possível carregar ${file} (HTTP ${response.status})`);
-        const text = await response.text();
+    // Todos os módulos num só arquivo (scripts/build.mjs), em cache pela versão.
+    const response = await fetch(new URL(`bundle.json?v=${manifest.version}`, PY_BASE));
+    if (!response.ok) throw new Error(`não foi possível carregar o código Python (HTTP ${response.status})`);
+    const bundle = await response.json();
+    for (const [file, text] of Object.entries(bundle)) {
         // Subpacotes (comum/, carteira/...): a pasta do arquivo antes dele.
         pyodide.FS.mkdirTree(`${dir}/${file}`.slice(0, `${dir}/${file}`.lastIndexOf("/")));
         pyodide.FS.writeFile(`${dir}/${file}`, text);
-    }));
+    }
     pyodide.runPython("import sys; sys.path.insert(0, '/home/pyodide')");
     const browser = pyodide.pyimport("marketpressure.browser");
     // Perfil da sessão, só para não pedir o que o Worker recusaria (worker/index.js decide).

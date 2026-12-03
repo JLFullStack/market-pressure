@@ -21,9 +21,7 @@ def _rankings(base):
     cada pausa na digitação)."""
     job = screener.scan_job
     try:
-        if not job._fresh():
-            job._reload()
-        payload = job.payload("padrao", st.screener_kinds(st.load()))
+        payload = job.current("padrao", st.screener_kinds(st.load()))
         return payload["views"][base]["rankings"] if payload else []
     except Exception:
         log.warning("ranking do Screener indisponível para a calculadora de aporte", exc_info=True)

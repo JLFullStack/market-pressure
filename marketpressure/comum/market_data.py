@@ -60,15 +60,43 @@ _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
 
 
+# Modo "ao vivo" (live_quotes): o conjunto das chaves já buscadas de novo no bloco; None fora dele.
+_live = contextvars.ContextVar("live_quotes", default=None)
+LIVE_KEYS = ("history:", "proventos:", "b3:")   # o que o modo ao vivo busca de novo
+
+
 def cached(key, loader, ttl=CACHE_TTL_SECONDS):
+    refreshed = _live.get()
+    force = refreshed is not None and key.startswith(LIVE_KEYS) and key not in refreshed
     with _cache_lock:
         hit = _cache.get(key)
-    if hit and time.time() - hit[0] < ttl:
+    if hit and not force and time.time() - hit[0] < ttl:
         return hit[1]
     value = loader()
+    if force:
+        refreshed.add(key)
     with _cache_lock:
         _cache[key] = (time.time(), value)
     return value
+
+
+@contextmanager
+def live_quotes():
+    """Dentro do bloco (botão "Atualizar cotações" da Carteira), cotações e proventos são buscados
+    na fonte (Yahoo e B3), uma vez por ativo, em vez de vir do que a atualização automática gravou
+    (prefer_saved) ou do cache em memória. Vale nas threads de runtime.run_all (contextvars)."""
+    token = _live.set(set())
+    try:
+        yield
+    finally:
+        _live.reset(token)
+
+
+def prefer_saved() -> bool:
+    """Usar o que a atualização automática (update.py, no GitHub Actions) gravou para todos — o
+    candle do dia (LIVE_TABLE) e os proventos da B3 (PROVENTOS_SHARED_TABLE) — em vez de buscar na
+    fonte? Só no navegador e fora do modo ao vivo: quem quer o valor de agora clica em atualizar."""
+    return runtime.BROWSER and _live.get() is None
 
 
 _primed: dict[str, tuple[int, str]] = {}
@@ -404,6 +432,14 @@ DAY_ZONE = {"crypto": "UTC", "fx": "Europe/London"}
 
 _prefetched: dict[str, list] = {}  # linhas salvas já lidas em lote (varredura no navegador)
 
+# Candle do dia gravado pela atualização (update.py) a cada 30 min durante o pregão, para todos:
+# no navegador, load_history usa este em vez de pedir ao Yahoo (prefer_saved). Vale só no pregão
+# em que foi buscado (depois do último fechamento); fora disso, ou para ativo que não está nela
+# (EUA, cripto, fora do universo), o Yahoo, como antes.
+LIVE_TABLE = "live_quotes"
+LIVE_KEEP_CANDLES = 3          # candles guardados por ativo: o do dia e os anteriores, para comparar
+_live_record: dict | None = None   # {(ticker, mercado): (buscado em, trecho)} durante a atualização
+
 
 def history_table(ticker: str, market: str = "b3") -> str | None:
     """Nome da tabela do histórico salvo; None para ticker que não cabe num nome de tabela."""
@@ -565,6 +601,77 @@ def _save_history(ticker, market, stored, hist, now):
         log.warning("não foi possível salvar o histórico de %s", ticker, exc_info=True)
 
 
+def record_live_quotes():
+    """Passa a guardar o candle do dia de cada histórico buscado (a atualização, antes da varredura)."""
+    global _live_record
+    _live_record = {}
+
+
+def save_live_quotes(keep=None):
+    """Grava na LIVE_TABLE os candles do dia guardados desde record_live_quotes (keep: só esses
+    tickers); sem nenhum (fora do pregão), não grava: o que está lá é de um pregão que já fechou e
+    não vale mais."""
+    global _live_record
+    record, _live_record = _live_record or {}, None
+    if keep is not None:
+        record = {k: v for k, v in record.items() if k[0] in keep}
+    if not record:
+        return 0
+    rows = [{"ticker": t, "market": m, "fetched": int(fetched),
+             "chart": json.dumps(chart, separators=(",", ":"))}
+            for (t, m), (fetched, chart) in sorted(record.items())]
+    db.write_tables({LIVE_TABLE: rows})
+    return len(rows)
+
+
+def _keep_recent(chart: dict) -> dict:
+    """Os últimos LIVE_KEEP_CANDLES candles do trecho (e os proventos desde o primeiro deles)."""
+    candles = chart["candles"][-LIVE_KEEP_CANDLES:]
+    first = candles[0]["date"] if candles else 0
+    return {"candles": candles, "dividends": [d for d in chart["dividends"] if d["date"] >= first]}
+
+
+def _read_live_quotes() -> dict:
+    try:
+        rows = db.read_table(LIVE_TABLE)
+    except Exception:
+        log.warning("não foi possível ler as cotações do dia salvas", exc_info=True)
+        return {}
+    out = {}
+    for r in rows:
+        try:
+            out[(r["ticker"], r["market"])] = (r["fetched"], json.loads(r["chart"]))
+        except (ValueError, TypeError, KeyError):
+            log.warning("cotação do dia salva inválida: %s", r.get("ticker"), exc_info=True)
+    return out
+
+
+def saved_live_quote(ticker: str, market: str, now: float):
+    """(buscado em, trecho) do candle do dia salvo pela atualização, se for deste pregão; senão None."""
+    hit = cached("live-quotes", _read_live_quotes).get((ticker, market))
+    if not hit or hit[0] <= last_close(now) or not hit[1].get("candles"):
+        return None
+    return hit
+
+
+def live_quote_tables(assets) -> list:
+    """Tabelas que load_history pode ler para esses (ticker, mercado), para lê-las de uma vez
+    (database.prefetched): os históricos salvos que não estão no cache em memória e, no
+    navegador, as cotações do dia."""
+    now = time.time()
+    names = []
+    for t, m in assets:
+        with _cache_lock:
+            hit = _cache.get(f"history:{m}:{t}")
+        if not hit or now - hit[0] >= CACHE_TTL_SECONDS or _live.get() is not None:
+            names.append(history_table(t, m))
+    with _cache_lock:
+        live_hit = _cache.get("live-quotes")
+    if prefer_saved() and not (live_hit and now - live_hit[0] < CACHE_TTL_SECONDS):
+        names.append(LIVE_TABLE)
+    return [n for n in names if n]
+
+
 def load_history(ticker: str, market: str = "b3", now: float | None = None, live: bool = True) -> dict:
     """Candles diários de 10 anos do Yahoo Finance (OHLC sem ajuste por proventos) e proventos,
     a partir do histórico salvo no banco mais o que falta (ver acima).
@@ -583,10 +690,17 @@ def load_history(ticker: str, market: str = "b3", now: float | None = None, live
     now = time.time() if now is None else now
     stored = stored_history(ticker, market, consume=True)
     range_ = update_range(stored, market, now, live)
+    quoted = None   # quando o trecho do dia foi buscado (None: só pregões fechados, do salvo)
+    saved = saved_live_quote(ticker, market, now) if range_ == LIVE_RANGE and prefer_saved() else None
     if range_ is None:
         hist = stored
+    elif saved:
+        quoted, hist = saved[0], merge_history(stored, saved[1], market) or stored
     else:
         hist = parse_chart(http_json(history_url(ticker, market, range_)), ticker)
+        quoted = now
+        if _live_record is not None and live and live_session(market, now):
+            _live_record[(ticker, market)] = (now, _keep_recent(hist))
         if range_ != FULL_RANGE:
             merged = merge_history(stored, hist, market)
             if merged is None:
@@ -596,9 +710,16 @@ def load_history(ticker: str, market: str = "b3", now: float | None = None, live
     start = now - HISTORY_DAYS * 86400
     hist = {"candles": [c for c in hist["candles"] if c["date"] >= start],
             "dividends": [d for d in hist["dividends"] if d["date"] >= start]}
-    if range_ is not None:
+    if range_ is not None and not saved:
         _save_history(ticker, market, stored, hist, now)
-    return {"ticker": ticker, **hist}
+    return {"ticker": ticker, **hist, "quotedAt": quoted}
+
+
+def quoted_at(ticker: str, market: str = "b3"):
+    """Quando foi buscado o candle do dia do histórico em memória (unix), ou None (só fechados)."""
+    with _cache_lock:
+        hit = _cache.get(f"history:{market}:{ticker}")
+    return hit[1].get("quotedAt") if hit else None
 
 
 _closed_only = contextvars.ContextVar("closed_only", default=False)
@@ -845,6 +966,14 @@ def _save_cdi(rates):
         log.warning("não foi possível salvar o CDI", exc_info=True)
 
 
+def cdi_tables() -> list:
+    """[CDI_TABLE] se nenhum CDI está no cache em memória (para database.prefetched), senão []."""
+    now = time.time()
+    with _cache_lock:
+        hit = any(k.startswith("cdi:") and now - v[0] < CDI_TTL_SECONDS for k, v in _cache.items())
+    return [] if hit else [CDI_TABLE]
+
+
 def cdi(start: date) -> dict:
     return cached(f"cdi:{start}", lambda: load_cdi(start), CDI_TTL_SECONDS)
 
@@ -862,6 +991,11 @@ def b3_call(method: str, params: dict):
     """API pública da B3 (a mesma da página de empresas listadas): parâmetros em JSON base64."""
     payload = base64.b64encode(json.dumps(params).encode()).decode()
     url = f"{B3_COMPANY_API}/{method}/{payload}"
+    # Em cache pela URL: ações da mesma empresa (PETR3 e PETR4) fazem a mesma consulta.
+    return cached(f"b3:{url}", lambda: _b3_fetch(url, method), PROVENTOS_TTL_SECONDS)
+
+
+def _b3_fetch(url, method):
     for attempt in range(B3_TRIES):
         try:
             data = http_json(url, timeout=B3_TIMEOUT_SECONDS)
@@ -934,10 +1068,18 @@ def saved_kinds() -> dict:
 PROVENTOS_TABLE = "proventos_b3"
 
 
-def saved_proventos() -> dict:
-    """A última resposta boa da B3 de cada ticker (tabela proventos_b3): {ticker: {saved, events}}."""
+# Os proventos de todo o universo, consultados uma vez por dia pela atualização (update.py) e
+# comuns a todos: no navegador, proventos() usa esta tabela (prefer_saved) quando a consulta do
+# ativo tem até PROVENTOS_SHARED_DAYS dias; senão, a B3, como antes.
+PROVENTOS_SHARED_TABLE = "proventos_universe"
+PROVENTOS_SHARED_DAYS = 4
+
+
+def saved_proventos(table=PROVENTOS_TABLE) -> dict:
+    """A última resposta boa da B3 de cada ticker (tabela proventos_b3, ou a comum
+    PROVENTOS_SHARED_TABLE): {ticker: {saved, events}}."""
     try:
-        rows = db.read_table(PROVENTOS_TABLE) if db.exists(PROVENTOS_TABLE) else []
+        rows = db.read_table(table) if db.exists(table) else []
     except Exception:
         log.warning("não foi possível ler os proventos da B3 salvos", exc_info=True)
         return {}
@@ -950,21 +1092,62 @@ def saved_proventos() -> dict:
     return out
 
 
-def save_proventos(saved: dict):
-    """Grava {ticker: {saved, events}} na tabela proventos_b3 (a tabela toda; por usuário no site)."""
+def save_proventos(saved: dict, table=PROVENTOS_TABLE):
+    """Grava {ticker: {saved, events}} na tabela proventos_b3 (a tabela toda; por usuário no site)
+    ou na comum PROVENTOS_SHARED_TABLE."""
     rows = [{"ticker": t, "saved": v["saved"], "events": json.dumps(v["events"], ensure_ascii=False)}
             for t, v in sorted(saved.items())]
     try:
-        db.write_tables({PROVENTOS_TABLE: rows})
+        db.write_tables({table: rows})
     except Exception:
         log.warning("não foi possível salvar os proventos da B3", exc_info=True)
 
 
+def shared_proventos_row(ticker: str):
+    """{saved, events} do ticker na tabela comum, se a consulta tiver até PROVENTOS_SHARED_DAYS
+    dias; senão None."""
+    row = cached("proventos-universe", lambda: saved_proventos(PROVENTOS_SHARED_TABLE),
+                 PROVENTOS_TTL_SECONDS).get(ticker)
+    oldest = (date.fromisoformat(iso_day_in(time.time(), "America/Sao_Paulo"))
+              - timedelta(days=PROVENTOS_SHARED_DAYS)).isoformat()
+    return row if row and row["saved"] >= oldest else None
+
+
+def update_shared_proventos(assets=None, today: str | None = None) -> str:
+    """A atualização (update.py): consulta na B3 os proventos de cada ativo (assets: [{ticker,
+    kind}], os analisados pela varredura; None = o universo todo), menos os ETFs, e grava a tabela
+    comum, uma vez por dia (já feita hoje para quase todos: nada). Quem a B3 não respondeu fica com
+    a última consulta boa. Devolve o resumo para o log."""
+    today = today or iso_day_in(time.time(), "America/Sao_Paulo")
+    tickers = sorted({a["ticker"] for a in (universe() if assets is None else assets)
+                      if a.get("kind") not in NO_PROVENTOS_KINDS})
+    saved = saved_proventos(PROVENTOS_SHARED_TABLE)
+    done = sum(1 for t in tickers if saved.get(t, {}).get("saved") == today)
+    if tickers and done >= 0.9 * len(tickers):
+        return f"já consultados hoje ({done} de {len(tickers)})"
+    ok = failed = 0
+    for t, data, err in runtime.run_all(load_proventos, tickers):
+        if err is None:
+            saved[t] = {"saved": today, "events": data["events"]}
+            ok += 1
+        else:
+            failed += 1
+            log.info("proventos de %s indisponíveis na B3: %s", t, err)
+    keep = set(tickers)
+    save_proventos({t: v for t, v in saved.items() if t in keep}, PROVENTOS_SHARED_TABLE)
+    return f"{ok} consultados, {failed} sem resposta da B3"
+
+
 def proventos(ticker: str, kind=None) -> dict:
     """kind: o tipo do ativo (saved_kinds). ETFs não têm proventos nessa API da B3, que nem
-    responde para eles (a consulta só termina no tempo limite): nem são consultados."""
+    responde para eles (a consulta só termina no tempo limite): nem são consultados. No navegador,
+    a consulta do dia feita pela atualização (shared: o dia dela), se houver."""
     if kind in NO_PROVENTOS_KINDS:
         return {"ticker": ticker, "events": []}
+    if prefer_saved():
+        row = shared_proventos_row(ticker)
+        if row:
+            return {"ticker": ticker, "events": row["events"], "shared": row["saved"]}
     return cached(f"proventos:{ticker}", lambda: load_proventos(ticker), PROVENTOS_TTL_SECONDS)
 
 # endregion

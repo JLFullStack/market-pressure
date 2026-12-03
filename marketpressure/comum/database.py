@@ -15,14 +15,19 @@ exibição: carteiras, classes, ativos...). Tabela que ainda não existe é lida
 Valores que não cabem no tipo da coluna levantam TypeError/ValueError e nada é gravado.
 """
 
+import contextvars
 import json
+import logging
 import os
 import shutil
 import threading
 import urllib.parse
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import config, runtime
+
+log = logging.getLogger(__name__)
 
 # region Caminhos e esquemas
 # Atributos do módulo (e não constantes do config) para que os testes troquem a pasta do banco.
@@ -110,11 +115,23 @@ SCHEMAS = {
     # Última resposta boa da B3 de cada ativo da carteira (proventos anunciados), usada quando a B3
     # não responde: saved = dia da consulta, events = a lista de market_data.load_proventos em JSON.
     "proventos_b3": _schema(("ticker", _str), ("saved", _str), ("events", _str)),
+    # Os mesmos proventos de todo o universo do screener, consultados uma vez por dia pela
+    # atualização (update.py) e comuns a todos: a Carteira lê esta tabela em vez de consultar a B3.
+    "proventos_universe": _schema(("ticker", _str), ("saved", _str), ("events", _str)),
+    # Candle do dia em andamento de cada ativo do universo (mais o BOVA11 e o USDBRL), gravado pela
+    # atualização a cada 30 min durante o pregão (market_data.LIVE_TABLE): fetched = quando foi
+    # buscado (unix), chart = o trecho do Yahoo (market_data.parse_chart) em JSON.
+    "live_quotes": _schema(("ticker", _str), ("market", _str), ("fetched", _i64), ("chart", _str)),
     # Screener
     "universe": _schema(("ticker", _str), ("name", _str), ("sector", _str), ("kind", _str), ("close", _f64),
                         ("volume", _f64), ("avg_volume", _f64)),
     "scan": _schema(("version", _i64), ("timestamp", _i64), ("universe_size", _i64)),
     "scan_failures": _schema(("ticker", _str), ("reason", _str)),
+    # O ranking pronto (screener.write_scan): o payload de /api/scan na liquidez padrão com as regras
+    # de venda padrão, o KPI do BOVA11 de cada base e os clones de ETF, para o navegador não ler e
+    # montar a varredura inteira (scan_analyses). Uma linha; payload, bova e clones em JSON.
+    "scan_ready": _schema(("timestamp", _i64), ("last_date", _i64), ("kinds", _str), ("payload", _str),
+                          ("bova", _str), ("clones", _str)),
     # CDI diário (% ao dia) do Banco Central, guardado para não baixar tudo a cada consulta.
     "cdi": _schema(("date", _str), ("rate", _f64)),
     # Registro ao vivo da previsão de cruzamento (cruzamento.live_rows), regravado a cada varredura.
@@ -149,7 +166,39 @@ def table_path(name) -> Path:
     return DATA_DIR / f"{name}.parquet"
 
 
+# Tabelas já lidas dentro de um bloco prefetched(): {nome: linhas | None (não existe)}.
+_memo = contextvars.ContextVar("db_memo", default=None)
+
+
+@contextmanager
+def prefetched(names):
+    """Dentro do bloco, read_table/read_tables/exists dessas tabelas usam o que foi lido numa só
+    consulta no início (no navegador, uma ida ao D1 em vez de uma por tabela). Vale só no bloco
+    (e nas threads de runtime.run_all, que copiam o contexto); uma gravação descarta a cópia."""
+    names = list(dict.fromkeys(n for n in names if n))
+    memo = dict(_memo.get() or {})
+    missing = [n for n in names if n not in memo]
+    if missing:
+        try:
+            with _lock:
+                if runtime.REMOTE:
+                    memo.update(_remote_read(missing))
+                else:
+                    memo.update({n: _parquet_read(n) if table_path(n).exists() else None for n in missing})
+        except Exception:
+            # Sem a leitura em lote, cada tabela é lida na hora, como fora do bloco.
+            log.warning("leitura em lote do banco falhou", exc_info=True)
+    token = _memo.set(memo)
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+
+
 def exists(name) -> bool:
+    memo = _memo.get()
+    if memo is not None and name in memo:
+        return memo[name] is not None
     if runtime.REMOTE:
         return _remote_read([name])[name] is not None
     return table_path(name).exists()
@@ -162,15 +211,25 @@ def read_table(name) -> list:
 
 def read_tables(names) -> dict:
     """{nome: linhas} de várias tabelas (no navegador, numa só requisição)."""
-    with _lock:
-        if runtime.REMOTE:
-            return {name: rows or [] for name, rows in _remote_read(names).items()}
-        return {name: _parquet_read(name) for name in names}
+    memo = _memo.get() or {}
+    out = {n: list(memo[n] or []) for n in names if n in memo}
+    rest = [n for n in names if n not in out]
+    if rest:
+        with _lock:
+            if runtime.REMOTE:
+                out.update({name: rows or [] for name, rows in _remote_read(rest).items()})
+            else:
+                out.update({name: _parquet_read(name) for name in rest})
+    return {n: out[n] for n in names}
 
 
 def write_tables(tables: dict, backup=False):
     """Grava {nome: linhas} com o esquema de cada tabela, todas juntas; backup=True guarda a
     versão anterior de cada uma (data/backup/ ou a tabela de backup do D1)."""
+    memo = _memo.get()
+    if memo:
+        for name in tables:
+            memo.pop(name, None)
     with _lock:
         if runtime.REMOTE:
             _remote_write(tables, backup)

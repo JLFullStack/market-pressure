@@ -101,7 +101,8 @@ async function init() {
     $('emptyCreateBtn').addEventListener('click', createPortfolio);
     $('renamePortfolioBtn').addEventListener('click', renamePortfolio);
     $('deletePortfolioBtn').addEventListener('click', deletePortfolio);
-    $('refreshBtn').addEventListener('click', () => refresh());
+    // O botão pede as cotações e os proventos de agora; ao abrir, valem os da atualização automática.
+    $('refreshBtn').addEventListener('click', () => refresh({ live: true }));
     $('analyzePortfolioBtn').addEventListener('click', analyzePortfolio);
     $('subtabs').addEventListener('click', (ev) => { const tab = ev.target.closest?.('[data-tab]'); if (tab) goTab(tab.dataset.tab); });
     $('subtabs').addEventListener('keydown', onTabKey);
@@ -240,12 +241,14 @@ async function act(action, params = {}, before = null) {
 
 // Busca a estrutura e a análise da carteira atual e redesenha tudo, com o indicador de
 // carregamento até a análise chegar (os proventos a receber têm o próprio aviso no card).
-async function refresh() {
+// live: cotações e proventos buscados agora na fonte (ao_vivo=1), em vez dos gravados pela
+// atualização automática.
+async function refresh({ live = false } = {}) {
     const busy = busyStart('Carregando carteira...');
-    try { await loadPortfolio(busy); } finally { busy(); }
+    try { await loadPortfolio(busy, live); } finally { busy(); }
 }
 
-async function loadPortfolio(busy) {
+async function loadPortfolio(busy, live = false) {
     renderSelector();
     const portfolio = current();
     const run = ++state.run;
@@ -291,7 +294,7 @@ async function loadPortfolio(busy) {
     state.receivables = null;
     let a;
     try {
-        a = await apiGet(`/carteira/${portfolio.id}/analise`);
+        a = await apiGet(`/carteira/${portfolio.id}/analise${live ? '?ao_vivo=1' : ''}`);
     } catch (e) {
         if (run !== state.run) return;
         $('refreshBtn').disabled = false;
@@ -306,7 +309,8 @@ async function loadPortfolio(busy) {
     else hideError();
 
     $('livePill').hidden = !a.live;
-    $('lastUpdate').innerText = `Cotações de ${fmtDate(a.lastDay)}${a.live ? ' (pregão em andamento)' : ''} · atualizado em ${new Date(a.loadedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
+    // quotesAt: quando o candle do dia foi buscado (no site, pela atualização automática); sem ele, a análise.
+    $('lastUpdate').innerText = `Cotações de ${fmtDate(a.lastDay)}${a.live ? ' (pregão em andamento)' : ''} · atualizado em ${new Date(a.quotesAt || a.loadedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
     renderKpis(a);
     renderTaxAlert($('taxAlert'), a.taxAlert);
     renderTaxAlert($('darfAlert'), a.darfAlert);
@@ -323,7 +327,7 @@ async function loadPortfolio(busy) {
     revealItems($('receivablesBody'));
     busy();
     // Depois da análise, que o servidor reaproveita: os recebidos vêm daqui (dependem das datas de pagamento).
-    const result = await apiGet(`/carteira/${portfolio.id}/proventos`).then(r => ({ ok: true, r }), e => ({ ok: false, e }));
+    const result = await apiGet(`/carteira/${portfolio.id}/proventos${live ? '?ao_vivo=1' : ''}`).then(r => ({ ok: true, r }), e => ({ ok: false, e }));
     if (run !== state.run) return;
     renderReceivables(result);
 }
