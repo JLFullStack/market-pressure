@@ -19,7 +19,7 @@ class FakeWorker:
     def __init__(self):
         self.tables, self.backup, self.proxied = {}, {}, []
 
-    def __call__(self, method, url, body=None):
+    def __call__(self, method, url, body=None, timeout_ms=None):
         parts = urllib.parse.urlsplit(url)
         if parts.path == "/db" and method == "GET":
             names = urllib.parse.parse_qs(parts.query)["names"][0].split(",")

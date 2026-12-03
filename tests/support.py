@@ -41,7 +41,7 @@ class DatabaseTestCase(unittest.TestCase):
         self._raw_history = market_data.raw_history
         market_data.raw_history = lambda ticker, market="b3": raw_history(ticker)
         self._proventos = market_data.proventos
-        market_data.proventos = lambda ticker: {"ticker": ticker, "events": []}
+        market_data.proventos = lambda ticker, kind=None: {"ticker": ticker, "events": []}
         backtest_prompt._cache.clear()   # resultados de backtest guardados para o prompt de análise
 
     def tearDown(self):

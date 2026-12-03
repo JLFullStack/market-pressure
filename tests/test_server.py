@@ -212,7 +212,7 @@ class ServerTest(DatabaseTestCase):
         cdi = lambda start: {"rates": []}
         with mock.patch.object(market_data, "raw_history", lambda ticker, market="b3": raw if ticker == "PETR4" else support.raw_history(ticker)), \
                 mock.patch.object(market_data, "cdi", cdi), \
-                mock.patch.object(market_data, "proventos", lambda t: {"ticker": t, "events": [event] if t == "PETR4" else []}):
+                mock.patch.object(market_data, "proventos", lambda t, kind=None: {"ticker": t, "events": [event] if t == "PETR4" else []}):
             analysis = self.request("GET", f"/api/carteira/{pid}/analise")[1]
             data = self.request("GET", f"/api/carteira/{pid}/proventos")[1]
             year = com[:4]

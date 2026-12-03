@@ -316,21 +316,44 @@ def received_dividends(analysis, rows, failed=()):
                        if failed else ""}
 
 
+def stale_note(stale):
+    """Aviso dos ativos cuja B3 não respondeu agora e que usam a última consulta salva."""
+    if not stale:
+        return ""
+    names = ", ".join(f"{t} (consulta de {fmt_date(day)})" for t, day in sorted(stale))
+    return f"A B3 não respondeu agora; usando a última consulta salva de {names}."
+
+
 def receivables(portfolio):
     """Proventos anunciados e ainda não pagos dos ativos da B3, por data de pagamento, e os já
     recebidos (received), que dependem deles."""
     tickers = [t for t in dict.fromkeys(tx["ticker"] for tx in portfolio["transactions"])
                if market_of(portfolio, t) == "b3"]
-    rows, failed = [], []
-    for t, data, err in runtime.run_all(market_data.proventos, tickers):
+    kinds = market_data.saved_kinds() if tickers else {}
+    saved = market_data.saved_proventos() if tickers else {}
+    before = {t: dict(v) for t, v in saved.items()}
+    today = today_iso()
+    rows, failed, stale = [], [], []
+    for t, data, err in runtime.run_all(lambda t: market_data.proventos(t, kinds.get(t)), tickers):
+        if err is None and kinds.get(t) not in market_data.NO_PROVENTOS_KINDS:
+            saved[t] = {"saved": today, "events": data["events"]}
+        elif err is not None:
+            log.warning("proventos anunciados de %s indisponíveis: %s", t, err)
+            if t in saved:                       # a B3 não respondeu: a última resposta boa
+                data = {"events": saved[t]["events"]}
+                stale.append((t, saved[t]["saved"]))
+            else:
+                failed.append(f"{t} ({err})")
+                continue
         try:
-            if err is not None:
-                raise err
             rows.extend(dividends_to_receive(portfolio["transactions"], t, data["events"]))
         except Exception as err:
+            log.warning("proventos anunciados de %s inválidos", t, exc_info=True)
             failed.append(f"{t} ({err})")
+    if saved != before:
+        market_data.save_proventos(saved)
     rows.sort(key=lambda r: (r["paymentDate"] or "9999-99-99", r["ticker"]))
-    return {"rows": rows, "failed": failed, "months": receivables_by_month(rows), "total": add_up(r["total"] for r in rows),
+    return {"rows": rows, "failed": failed, "staleNote": stale_note(stale), "months": receivables_by_month(rows), "total": add_up(r["total"] for r in rows),
             "net": add_up(r["net"] for r in rows), "expected": add_up(r["total"] for r in rows if not r["confirmed"]),
             "jcpTax": JCP_TAX, "received": received_dividends(full_analysis(portfolio, reuse=True), rows, failed)}
 

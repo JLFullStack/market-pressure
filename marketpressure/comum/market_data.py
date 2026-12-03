@@ -91,11 +91,12 @@ def _error_message(body, status):
     return message if isinstance(message, str) else json.dumps(message)
 
 
-def _browser_json(url, body=None):
+def _browser_json(url, body=None, timeout=None):
+    timeout_ms = timeout * 1000 if timeout else None
     if body is None:
-        status, text = _primed.pop(url, None) or runtime.http_request("GET", proxy_url(url))
+        status, text = _primed.pop(url, None) or runtime.http_request("GET", proxy_url(url), None, timeout_ms)
     else:
-        status, text = runtime.http_request("POST", proxy_url(url), body)
+        status, text = runtime.http_request("POST", proxy_url(url), body, timeout_ms)
     host = urllib.parse.urlsplit(url).hostname
     if status == 0:
         raise UpstreamError(f"falha ao consultar {host}: {text or 'sem conexão'}")
@@ -110,16 +111,17 @@ def _browser_json(url, body=None):
     return body
 
 
-def http_json(url, body=None, opener=None):
-    """GET da URL (ou POST de body, texto JSON) → JSON. opener: urllib com cookies (Yahoo)."""
+def http_json(url, body=None, opener=None, timeout=None):
+    """GET da URL (ou POST de body, texto JSON) → JSON. opener: urllib com cookies (Yahoo).
+    timeout: segundos (padrão config.HTTP_TIMEOUT_SECONDS)."""
     if runtime.REMOTE:
-        return _browser_json(url, body)
+        return _browser_json(url, body, timeout)
     headers = {"User-Agent": USER_AGENT}
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, headers=headers, data=body.encode() if body is not None else None)
     try:
-        with (opener.open if opener else urllib.request.urlopen)(request, timeout=config.HTTP_TIMEOUT_SECONDS) as response:
+        with (opener.open if opener else urllib.request.urlopen)(request, timeout=timeout or config.HTTP_TIMEOUT_SECONDS) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
         try:
@@ -850,10 +852,24 @@ def cdi(start: date) -> dict:
 
 
 # region Proventos anunciados (B3)
+# A API da B3 às vezes não responde uma consulta (ela só termina no tempo limite) e responde a
+# mesma em 0,2 s na tentativa seguinte (dez/2026): espera pouco e tenta de novo.
+B3_TIMEOUT_SECONDS = 5
+B3_TRIES = 4
+
+
 def b3_call(method: str, params: dict):
     """API pública da B3 (a mesma da página de empresas listadas): parâmetros em JSON base64."""
     payload = base64.b64encode(json.dumps(params).encode()).decode()
-    data = http_json(f"{B3_COMPANY_API}/{method}/{payload}")
+    url = f"{B3_COMPANY_API}/{method}/{payload}"
+    for attempt in range(B3_TRIES):
+        try:
+            data = http_json(url, timeout=B3_TIMEOUT_SECONDS)
+            break
+        except UpstreamError:
+            if attempt == B3_TRIES - 1:
+                raise
+            log.info("B3 sem resposta em %s (tentativa %d); tentando de novo", method, attempt + 1)
     # Conforme o cabeçalho Accept, a B3 devolve o JSON dentro de uma string.
     if isinstance(data, str):
         try:
@@ -907,7 +923,48 @@ def load_proventos(ticker: str) -> dict:
     return {"ticker": ticker, "events": events}
 
 
-def proventos(ticker: str) -> dict:
+NO_PROVENTOS_KINDS = ("etfs",)
+
+
+def saved_kinds() -> dict:
+    """Tipo de cada ticker na última lista de ativos salva (tabela universe): {ticker: kind}."""
+    return {r["ticker"]: r.get("kind") for r in _saved_universe()}
+
+
+PROVENTOS_TABLE = "proventos_b3"
+
+
+def saved_proventos() -> dict:
+    """A última resposta boa da B3 de cada ticker (tabela proventos_b3): {ticker: {saved, events}}."""
+    try:
+        rows = db.read_table(PROVENTOS_TABLE) if db.exists(PROVENTOS_TABLE) else []
+    except Exception:
+        log.warning("não foi possível ler os proventos da B3 salvos", exc_info=True)
+        return {}
+    out = {}
+    for r in rows:
+        try:
+            out[r["ticker"]] = {"saved": r["saved"], "events": json.loads(r["events"] or "[]")}
+        except ValueError:
+            log.warning("proventos da B3 salvos inválidos para %s", r["ticker"], exc_info=True)
+    return out
+
+
+def save_proventos(saved: dict):
+    """Grava {ticker: {saved, events}} na tabela proventos_b3 (a tabela toda; por usuário no site)."""
+    rows = [{"ticker": t, "saved": v["saved"], "events": json.dumps(v["events"], ensure_ascii=False)}
+            for t, v in sorted(saved.items())]
+    try:
+        db.write_tables({PROVENTOS_TABLE: rows})
+    except Exception:
+        log.warning("não foi possível salvar os proventos da B3", exc_info=True)
+
+
+def proventos(ticker: str, kind=None) -> dict:
+    """kind: o tipo do ativo (saved_kinds). ETFs não têm proventos nessa API da B3, que nem
+    responde para eles (a consulta só termina no tempo limite): nem são consultados."""
+    if kind in NO_PROVENTOS_KINDS:
+        return {"ticker": ticker, "events": []}
     return cached(f"proventos:{ticker}", lambda: load_proventos(ticker), PROVENTOS_TTL_SECONDS)
 
 # endregion

@@ -569,7 +569,8 @@ def get_cdi(req):
 
 @route("GET", "/api/proventos/(?P<ticker>[^/]+)")
 def get_proventos(req):
-    return market_data.proventos(valid_ticker(req.params["ticker"], min_length=5))
+    ticker = valid_ticker(req.params["ticker"], min_length=5)
+    return market_data.proventos(ticker, market_data.saved_kinds().get(ticker))
 
 # endregion
 

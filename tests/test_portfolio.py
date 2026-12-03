@@ -369,6 +369,14 @@ class PendingDividendsTest(unittest.TestCase):
         self.assertEqual([d["total"] for d in pending], [0.7])
         self.assertEqual([d["total"] for d in received], [0.5, 2.0])  # pago e ativo sem data de pagamento
 
+    def test_paid_today_is_received(self):
+        # No dia do pagamento a corretora já creditou: não é mais "a receber".
+        txs = [{"date": "2026-11-01", "ticker": "UGPA3", "type": "compra", "quantity": 4, "price": 20, "fees": 0}]
+        events = [{"type": "DIVIDENDO", "rate": 1.0, "comDate": "2026-11-23", "paymentDate": "2026-12-03"},
+                  {"type": "DIVIDENDO", "rate": 0.5, "comDate": "2026-11-23", "paymentDate": "2026-12-04"}]
+        rows = pf.dividends_to_receive(txs, "UGPA3", events, today="2026-12-03")
+        self.assertEqual([r["paymentDate"] for r in rows], ["2026-12-04"])
+
     def test_near_record_date_matches_but_a_distant_one_does_not(self):
         near = {**self.ROW, "comDate": "2026-11-05"}          # Yahoo e B3 com datas diferentes
         self.assertEqual(len(pf.split_pending_dividends(self.DIVIDENDS, [near])[1]), 1)

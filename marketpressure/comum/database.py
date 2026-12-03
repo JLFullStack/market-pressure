@@ -107,6 +107,9 @@ SCHEMAS = {
     # Favoritos (carteira/favoritos.py): a lista de observação do usuário
     "watchlist": _schema(("ticker", _str), ("market", _str), ("added", _str)),
     "holidays": _schema(("date", _str), ("name", _str), ("kind", _str)),   # feriados (holidays.py); date "MM-DD" = todo ano
+    # Última resposta boa da B3 de cada ativo da carteira (proventos anunciados), usada quando a B3
+    # não responde: saved = dia da consulta, events = a lista de market_data.load_proventos em JSON.
+    "proventos_b3": _schema(("ticker", _str), ("saved", _str), ("events", _str)),
     # Screener
     "universe": _schema(("ticker", _str), ("name", _str), ("sector", _str), ("kind", _str), ("close", _f64),
                         ("volume", _f64), ("avg_volume", _f64)),

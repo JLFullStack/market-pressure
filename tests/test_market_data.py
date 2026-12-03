@@ -344,3 +344,37 @@ class CdiTest(DatabaseTestCase):
             self.load(date(2026, 1, 1), FakeBcb())
         self.assertFalse(database.exists("cdi"))
 
+
+
+class ProventosEtfTest(unittest.TestCase):
+    def test_etf_is_not_asked_to_b3(self):
+        # A B3 não responde para ETFs (só no tempo limite): nem são consultados.
+        with mock.patch.object(market_data, "load_proventos", side_effect=AssertionError) as load:
+            self.assertEqual(market_data.proventos("ACWI11", "etfs"), {"ticker": "ACWI11", "events": []})
+        load.assert_not_called()
+
+    def test_other_kinds_still_asked(self):
+        with mock.patch.object(market_data, "load_proventos", return_value={"ticker": "ZZZZ3", "events": []}) as load:
+            market_data.proventos("ZZZZ3", "acoes")
+        load.assert_called_once_with("ZZZZ3")
+
+
+class B3RetryTest(unittest.TestCase):
+    def test_b3_retries_after_a_timeout(self):
+        # A B3 às vezes não responde e responde na tentativa seguinte.
+        answers = [market_data.UpstreamError("tempo esgotado"), [{"codeCVM": "0"}]]
+
+        def fake(url, body=None, opener=None, timeout=None):
+            self.assertEqual(timeout, market_data.B3_TIMEOUT_SECONDS)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(market_data, "http_json", fake):
+            self.assertEqual(market_data.b3_call("GetListedSupplementCompany", {}), [{"codeCVM": "0"}])
+
+    def test_b3_gives_up_after_the_last_try(self):
+        with mock.patch.object(market_data, "http_json", side_effect=market_data.UpstreamError("fora")) as call:
+            with self.assertRaises(market_data.UpstreamError):
+                market_data.b3_call("GetDetail", {})
+        self.assertEqual(call.call_count, market_data.B3_TRIES)

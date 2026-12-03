@@ -116,6 +116,7 @@ function renderReceivables(result) {
         parts.push(`Total a receber: <strong>${fmtBRL(r.total)}</strong> bruto · ${fmtBRL(r.net)} líquido estimado (JCP com ${fmtNum(r.jcpTax * 100, 1)}% de IR)`);
         if (r.expected > 0) parts.push(`${fmtBRL(r.expected)} previstos dependem de manter o ativo até a data-com`);
     }
+    if (r.staleNote) parts.push(`<span class="muted">${escapeHTML(r.staleNote)}</span>`);
     if (r.failed.length) parts.push(`<span class="neg">Proventos anunciados indisponíveis: ${r.failed.map(escapeHTML).join('; ')}.</span>`);
     $('receivableTotals').innerHTML = parts.join(' · ');
     paginate('receivables', $('receivablesBody'), rows.map(d => `

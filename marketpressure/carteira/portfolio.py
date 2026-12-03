@@ -470,13 +470,13 @@ def receivables_by_month(rows):
 
 def dividends_to_receive(transactions, ticker, events, today=None):
     """Proventos a receber de um ticker da B3 (events de /api/proventos: rate por cota, comDate,
-    paymentDate nulo = a definir). Entram os ainda não pagos (pagamento hoje ou depois, ou a
-    definir). Data-com já passada: quantidade possuída nela (confirmado). Data-com hoje ou
+    paymentDate nulo = a definir). Entram os ainda não pagos (pagamento depois de hoje, ou a
+    definir): no dia do pagamento a corretora já credita o provento, que conta como recebido. Data-com já passada: quantidade possuída nela (confirmado). Data-com hoje ou
     futura: quantidade de hoje (previsto — só vale se o ativo for mantido até a data-com)."""
     today = today or today_iso()
     out = []
     for ev in events or []:
-        if ev.get("paymentDate") and ev["paymentDate"] < today:
+        if ev.get("paymentDate") and ev["paymentDate"] <= today:
             continue
         confirmed = ev["comDate"] < today
         quantity = quantity_at(transactions, ticker, ev["comDate"] if confirmed else today)

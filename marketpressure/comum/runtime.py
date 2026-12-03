@@ -48,15 +48,15 @@ def run_all(fn, items, workers=8):
                 yield item, None, err
 
 
-def http_request(method, url, body=None):
+def http_request(method, url, body=None, timeout_ms=None):
     """Requisição síncrona no navegador para a mesma origem: (status, texto). status 0 = sem
-    resposta (rede, tempo esgotado); o texto traz o motivo."""
+    resposta (rede, tempo esgotado); o texto traz o motivo. timeout_ms: o padrão é HTTP_TIMEOUT_MS."""
     from js import XMLHttpRequest  # só existe no Pyodide
 
     xhr = XMLHttpRequest.new()
     try:
         xhr.open(method, url, False)
-        xhr.timeout = HTTP_TIMEOUT_MS
+        xhr.timeout = timeout_ms or HTTP_TIMEOUT_MS
         if body is not None:
             xhr.setRequestHeader("Content-Type", "application/json")
             xhr.send(body)
@@ -73,14 +73,14 @@ def use_remote(base_url, token):
     global REMOTE, http_request
     base_url = base_url.rstrip("/")
 
-    def remote_request(method, url, body=None):
+    def remote_request(method, url, body=None, timeout_ms=None):
         request = urllib.request.Request(base_url + url, method=method,
                                          data=body.encode() if body is not None else None,
                                          headers={"Authorization": f"Bearer {token}",
                                                   "Content-Type": "application/json",
                                                   "User-Agent": "MarketPressure-update"})
         try:
-            with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_MS / 1000) as response:
+            with urllib.request.urlopen(request, timeout=(timeout_ms or HTTP_TIMEOUT_MS) / 1000) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as err:
             return err.code, err.read().decode(errors="replace")
