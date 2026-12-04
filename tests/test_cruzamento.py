@@ -83,6 +83,17 @@ class LiveLogTest(unittest.TestCase):
         self.assertTrue(stats["20"]["alert"])        # previu 87% e nenhum cruzou
         self.assertIn("precisa ser revisto", cz.accuracy_text(stats))
         self.assertFalse(cz.live_stats(rows[:5])["20"]["alert"])   # poucas encerradas: sem alerta
+        self.assertIn("em 20 pregões, previsto 87% × real 0%", cz.accuracy_text(stats))
+
+    def test_prediction_closes_only_at_the_end_of_its_window(self):
+        # cruzou no 3º pregão, mas só 6 se passaram: a de 10 e a de 20 ainda estão abertas
+        rows = [{"date": "2026-11-26", "ticker": f"T{k}", "sessions": 3, "hit": 3, "avail": 6,
+                 "p10": 0.85, "p20": 0.87, "p40": 0.91} for k in range(cz.LIVE_MIN_CLOSED)]
+        stats = cz.live_stats(rows)
+        self.assertEqual((stats["10"]["closed"], stats["20"]["closed"]), (0, 0))
+        self.assertNotIn("precisa ser revisto", cz.accuracy_text(stats))
+        done = cz.live_stats([dict(r, avail=10) for r in rows])["10"]
+        self.assertEqual((done["closed"], done["real"]), (cz.LIVE_MIN_CLOSED, 100.0))
 
     def test_merge_keeps_assets_out_of_the_scan(self):
         old = [{"date": "2026-12-01", "ticker": "SAIU3"}, {"date": "2026-12-01", "ticker": "FICA3"}]

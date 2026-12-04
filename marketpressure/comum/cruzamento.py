@@ -136,12 +136,13 @@ def live_rows(ticker, ind, days, since=FREEZE):
 
 
 def live_stats(rows):
-    """Acerto ao vivo por prazo: previsões encerradas (o prazo passou ou o cruzamento veio), acerto
-    das acima de 50%, média prevista × real e o alerta de revisão (LIVE_MIN_CLOSED encerradas com
-    a calibração mais de LIVE_ALERT_GAP p.p. longe do previsto)."""
+    """Acerto ao vivo por prazo: previsões encerradas (só quando o prazo inteiro passou: contar as que
+    cruzaram antes dele deixaria de fora as que ainda podem errar e puxaria o acerto para 100%),
+    acerto das acima de 50%, média prevista × real e o alerta de revisão (LIVE_MIN_CLOSED
+    encerradas com a calibração mais de LIVE_ALERT_GAP p.p. longe do previsto)."""
     out = {}
     for h in HORIZONS:
-        closed = [r for r in rows if (r["hit"] is not None and r["hit"] <= h) or r["avail"] >= h]
+        closed = [r for r in rows if r["avail"] >= h]
         ok = [1 if (r["hit"] is not None and r["hit"] <= h) else 0 for r in closed]
         pos = [y for r, y in zip(closed, ok) if r[f"p{h}"] > 0.5]
         pred = sum(r[f"p{h}"] for r in closed) / len(closed) * 100 if closed else None
@@ -163,8 +164,11 @@ def accuracy_text(stats):
         hit = "—" if s["hitRate"] is None else f"{fmt_num(s['hitRate'], 0)}%"
         live = (f"ao vivo (20 pregões, desde {fmt_date(FREEZE)}): acerto {hit} em {s['positives']} previsão(ões) acima de 50%; "
                 f"previsto {fmt_num(s['predicted'], 0)}% × real {fmt_num(s['real'], 0)}% em {s['closed']} encerrada(s)")
-    alert = any(v.get("alert") for v in (stats or {}).values())
-    return f"Acerto do modelo (previsões acima de 50% que se confirmaram): {hist}; {live}." + (" ATENÇÃO: a calibração ao vivo se afastou da histórica; o modelo precisa ser revisto." if alert else "")
+    alerts = [f"em {h} pregões, previsto {fmt_num(v['predicted'], 0)}% × real {fmt_num(v['real'], 0)}% "
+              f"em {v['closed']} encerrada(s)" for h, v in (stats or {}).items() if v.get("alert")]
+    warning = (f" ATENÇÃO: a calibração ao vivo se afastou da histórica em mais de {LIVE_ALERT_GAP} pontos "
+               f"({'; '.join(alerts)}); o modelo precisa ser revisto.") if alerts else ""
+    return f"Acerto do modelo (previsões acima de 50% que se confirmaram): {hist}; {live}.{warning}"
 
 
 def merge_log(previous, rows, analyzed):

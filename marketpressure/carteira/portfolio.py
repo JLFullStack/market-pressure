@@ -773,9 +773,18 @@ def position_signal(ind, i, partial, lots, strategy=DEFAULT_STRATEGY, currency="
         if waiting:
             lot = min(waiting, key=lambda lot: lot["price"])
             more = f" (e de mais {len(waiting) - 1} compra(s) acima)" if len(waiting) > 1 else ""
-            reason.append(f"Próximo alvo: +{fmt_pct_value(strategy['target'])}% em "
-                       f"{money(lot['price'] * (1 + strategy['target']))}, da compra de {fmt_date(lot['date'])} a "
-                          f"{money(lot['price'])}{more}; o restante sai na reversão de tendência.")
+            target = (f"Próximo alvo: +{fmt_pct_value(strategy['target'])}% em "
+                      f"{money(lot['price'] * (1 + strategy['target']))}, da compra de {fmt_date(lot['date'])} a "
+                      f"{money(lot['price'])}{more}")
+            held = lot["remaining"] if whole else None
+            if whole and math.floor(held * partial_fraction(strategy) + EPS) < 1:
+                # a parte dessa compra não dá 1 cota inteira: no alvo não haverá venda parcial
+                reason += [f"{target}.", f"Mas, nessa compra, {fmt_pct_value(partial_fraction(strategy))}% de "
+                           f"{fmt_qty(held)} {'cota' if held == 1 else 'cotas'} não chega a 1 cota inteira (na B3 não "
+                           "há fração de cota): no alvo não haverá venda parcial, e a compra sai inteira na reversão "
+                           "de tendência."]
+            else:
+                reason.append(f"{target}; o restante sai na reversão de tendência.")
         elif not armed:
             reason.append("A venda parcial das compras já foi feita; o restante sai na reversão de tendência.")
     return signal(key, reason)

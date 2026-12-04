@@ -183,6 +183,19 @@ class PartialExitTest(unittest.TestCase):
         self.assertIn("nessa compra, 50% de 1 cota não chega", reason)
         self.assertNotIn("de 3 cotas", reason)
 
+    def test_one_share_warns_before_the_target(self):
+        # 1 cota que ainda não atingiu o alvo: o próximo alvo já avisa que não haverá parcial.
+        ind = {"candles": self.CANDLES[-1:], "closes": [10], "mm20": [9], "mm50": [9], "mm200": [8]}
+        one = [{"date": "2024-01-02", "price": 100, "hitDate": None, "pending": 0, "remaining": 1}]
+        reason = pf.position_signal(ind, 0, None, one, whole=True)["reason"]
+        self.assertIn("Próximo alvo", reason)
+        self.assertIn("no alvo não haverá venda parcial", reason)
+        two = [dict(one[0], remaining=2)]
+        reason = pf.position_signal(ind, 0, None, two, whole=True)["reason"]
+        self.assertNotIn("não chega", reason)
+        self.assertIn("o restante sai na reversão", reason)
+        self.assertNotIn("não chega", pf.position_signal(ind, 0, None, one)["reason"])   # fora da B3: fração
+
     def test_strategy_changes_the_partial(self):
         txs = [tx("2024-01-02", "compra", 10, 10)]
         reversal = {"key": "reversao", "target": 0.10, "fraction": 0.5}
