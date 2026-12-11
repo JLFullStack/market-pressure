@@ -102,6 +102,8 @@ def parse_params(body):
         "monthly": _number(body, "monthly", 0, 0, 1e8, "O aporte mensal"),
         "position": _number(body, "position", 10, 1, 100, "A fatia por compra (%)") / 100,
         "maxAssets": int(_number(body, "maxAssets", 10, 1, 100, "O máximo de ativos")),
+        # Máximo de compras abertas no mesmo ativo (0 = sem limite, a estratégia de hoje).
+        "maxBuys": int(_number(body, "maxBuys", 0, 0, sc.MAX_OPEN_BUYS, "O máximo de compras abertas por ativo")),
         "topN": int(_number(body, "topN", sc.CONFIG["topN"], 1, 100, "O tamanho do ranking")),
         "cost": _number(body, "cost", 0.1, 0, 5, "O custo por operação (%)") / 100,
         "target": _number(body, "target", EXIT["partialTarget"] * 100, 0.5, 500, "O alvo da venda parcial (%)") / 100,
@@ -425,6 +427,8 @@ def simulate(data, cal, params, fraction, cdi):
             price = a["candles"][i]["o"]
             lots = hold.get(t)
             if lots and any(abs(price / lot["price"] - 1) < reentry for lot in lots):
+                continue
+            if lots and params.get("maxBuys") and len(lots) >= params["maxBuys"]:
                 continue
             if not classes and not lots and len(hold) >= params["maxAssets"]:
                 continue
@@ -803,7 +807,7 @@ def _rule_runs(params, data):
 
 def _params_out(params):
     """Os parâmetros como a página e o prompt de análise os mostram (percentuais em %)."""
-    return ({k: params[k] for k in ("universe", "tickers", "initial", "monthly", "maxAssets", "topN", "strict", "cdi", "liquidity", "exit",
+    return ({k: params[k] for k in ("universe", "tickers", "initial", "monthly", "maxAssets", "maxBuys", "topN", "strict", "cdi", "liquidity", "exit",
                                     "advice", "tax")}
             | {"classes": {g: v * 100 for g, v in params["classes"].items()} if params.get("classes") else None}
             | {"position": params["position"] * 100, "cost": params["cost"] * 100,

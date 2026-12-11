@@ -187,7 +187,8 @@ def percent_arg(req, name, default, low, high):
 def backtest_args(req):
     """Parâmetros do backtest de um ativo (ticker, market b3|us, saida config|manual, target e
     fraction em % e momento alvo|forca (só com saida=manual), strict=1 exige o candle de rejeição,
-    from/to = período, AAAA-MM-DD, opcionais; amount = valor de cada compra) → os argumentos de
+    from/to = período, AAAA-MM-DD, opcionais; amount = valor de cada compra; maxBuys = máximo de
+    compras abertas no ativo, 0 = sem limite) → os argumentos de
     screener.backtest_view."""
     market = req.arg("market", "b3")
     if market not in screener.BACKTEST_MARKETS:
@@ -213,7 +214,10 @@ def backtest_args(req):
             raise HTTPError(400, "informe as datas do período como AAAA-MM-DD")
     if start and end and start >= end:
         raise HTTPError(400, "O início do período deve ser antes do fim.")
-    return ticker, market, target, fraction, req.arg("strict") == "1", start, end, amount, timing
+    max_buys = pf.parse_number(req.arg("maxBuys"), 0)
+    if max_buys is None or max_buys != int(max_buys) or not 0 <= max_buys <= screener.MAX_OPEN_BUYS:
+        raise HTTPError(400, f"O máximo de compras abertas por ativo deve ser de 0 (sem limite) a {screener.MAX_OPEN_BUYS}.")
+    return ticker, market, target, fraction, req.arg("strict") == "1", start, end, amount, timing, int(max_buys)
 
 
 def single_backtest(args):

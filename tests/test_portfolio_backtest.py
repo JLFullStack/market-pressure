@@ -52,6 +52,17 @@ class PortfolioBacktestTest(DatabaseTestCase):
                 if a["ticker"] != b["ticker"]:
                     self.assertFalse(a["entry"]["date"] < end(b) and b["entry"]["date"] < end(a), (a["ticker"], b["ticker"]))
 
+    def test_max_buys_limits_open_buys_of_the_same_asset(self):
+        free = pb.run(params(fraction="0"))
+        limited = pb.run(params(fraction="0", maxBuys="1"))
+        self.assertEqual(limited["params"]["maxBuys"], 1)
+        end = lambda t: (t["exit"] or {"date": "9999-12-31"})["date"]
+        for a in limited["trades"]:
+            for b in limited["trades"]:
+                if a is not b and a["ticker"] == b["ticker"]:
+                    self.assertFalse(a["entry"]["date"] < end(b) and b["entry"]["date"] < end(a), a["ticker"])
+        self.assertLess(len(limited["trades"]), len(free["trades"]))
+
     def test_only_rule_b_runs_once(self):
         result = pb.run(params(fraction="0"))
         self.assertEqual([s["key"] for s in result["strategies"]], ["rule", "bova", "ivvb"])

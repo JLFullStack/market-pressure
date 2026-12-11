@@ -233,7 +233,7 @@ def pressure(ind, i, setup, live=False, weights=None):
 
 
 # region Backtest do ativo
-def backtest_lots(ind, strict, target=None, fraction=None, start=None, timing="alvo"):
+def backtest_lots(ind, strict, target=None, fraction=None, start=None, timing="alvo", max_open=0):
     """Repete a estratégia no histórico do ativo, lote a lote: compra na abertura seguinte ao sinal
     do setup e recompra a cada pullback novo enquanto a posição está aberta; o mesmo pullback não
     gera nova compra (preço a menos de reentryDistance de alguma compra da posição). Quando o
@@ -242,7 +242,8 @@ def backtest_lots(ind, strict, target=None, fraction=None, start=None, timing="a
     (with_partials). Lote: {"entry": {"i", "price"}, "partial": {"i", "price"} | None,
     "exit": {"i", "price"} | None} (i = índice do candle da execução). fraction 0 = só a regra B.
     start: primeiro candle em que um sinal pode comprar (nunca antes de backtestStart, quando a
-    MM200 e a inclinação existem)."""
+    MM200 e a inclinação existem). max_open > 0: no máximo essa quantidade de compras abertas
+    (ainda não vendidas pela regra B) no ativo; só a aba Backtest usa (MAX_OPEN_BUYS)."""
     target = CONFIG["partialTarget"] if target is None else target
     fraction = CONFIG["partialFraction"] if fraction is None else fraction
     candles = ind["candles"]
@@ -258,6 +259,8 @@ def backtest_lots(ind, strict, target=None, fraction=None, start=None, timing="a
         if not (setup["okStrict"] if strict else setup["ok"]):
             continue
         price = candles[i + 1]["o"]
+        if max_open and len(held) >= max_open:
+            continue
         if all(abs(price / lot["entry"]["price"] - 1) >= CONFIG["reentryDistance"] for lot in held):
             lot = {"entry": {"i": i + 1, "price": price}, "partial": None, "exit": None}
             held.append(lot)
@@ -1124,6 +1127,10 @@ MARKER_LETTER = {"buy": "C", "partial": "P", "exit": "V"}
 MARKER_ORDER = ("buy", "partial", "exit")
 LOT_MARGIN = 40  # pregões mostrados antes e depois de um lote ao focá-lo no gráfico
 BACKTEST_AMOUNT = 1000.0  # valor padrão de cada compra, para os resultados em dinheiro
+# Máximo de compras abertas por ativo na aba Backtest (0 = sem limite, a estratégia de hoje). Só para
+# testar: nos backtests de um ativo, as últimas compras de cada alta (a 5% acima das anteriores)
+# tendem a sair no prejuízo na mesma reversão (NASD11, JSLG3, QQQ em dezembro de 2026).
+MAX_OPEN_BUYS = 10
 
 
 def _lot_numbers(numbers):
@@ -1252,7 +1259,7 @@ def lot_wait_reasons(ind, signal_i, group, bench6m):
 
 @market_data.closed_only
 def backtest_view(ticker, market="b3", target=None, fraction=None, strict=False, start=None, end=None,
-                  amount=BACKTEST_AMOUNT, timing="alvo"):
+                  amount=BACKTEST_AMOUNT, timing="alvo", max_open=0):
     """Tudo o que a aba Backtest mostra de um ativo: candles e médias (pregões fechados; fundos no
     preço ajustado por proventos, como no screener), cada lote com compra, venda parcial e saída,
     marcadores do gráfico, resultado acumulado e o resumo, também com só a regra B para comparar.
@@ -1261,7 +1268,8 @@ def backtest_view(ticker, market="b3", target=None, fraction=None, strict=False,
     período do backtest. As médias usam o histórico anterior a start; compras só a partir de start
     (ajustado para o primeiro pregão com MM200, se for antes) e o que estiver aberto em end é
     marcado pelo fechamento desse dia. amount: valor de cada compra, para os resultados em
-    dinheiro (lucro, total aplicado, capital máximo empregado ao mesmo tempo). ValueError se o
+    dinheiro (lucro, total aplicado, capital máximo empregado ao mesmo tempo). max_open: máximo de
+    compras abertas no ativo (0 = sem limite, backtest_lots). ValueError se o
     histórico ou o período não bastam."""
     target = CONFIG["partialTarget"] if target is None else target
     fraction = CONFIG["partialFraction"] if fraction is None else fraction
@@ -1291,7 +1299,7 @@ def backtest_view(ticker, market="b3", target=None, fraction=None, strict=False,
     if start and days[first] > start and start < first_day:
         note = (f"Início ajustado para {fmt_date(days[first])}: o histórico do Yahoo começa em {fmt_date(days[0])} "
                 f"e as médias precisam de {CONFIG['backtestStart']} pregões antes da primeira compra.")
-    lots = backtest_lots(ind, strict, target, fraction, first, timing)
+    lots = backtest_lots(ind, strict, target, fraction, first, timing, max_open)
 
     group = st.group_of(kind, market, name)
     bench6m = benchmark_6m() if group not in CONFIG["adviceIgnoreKinds"] else {}
@@ -1359,7 +1367,7 @@ def backtest_view(ticker, market="b3", target=None, fraction=None, strict=False,
     })
     only_b, equity_b, compare = None, None, None
     if fraction > 0:
-        lots_b = backtest_lots(ind, strict, target, 0, first)
+        lots_b = backtest_lots(ind, strict, target, 0, first, max_open=max_open)
         only_b = _with_capital(_backtest_summary(lots_b, 0, closes[last], amount), lots_b, 0, first, last, amount)
         equity_b = _profit_curve(lots_b, 0, first, days, closes, amount)
         diff = stats["profit"] - only_b["profit"]
@@ -1381,7 +1389,7 @@ def backtest_view(ticker, market="b3", target=None, fraction=None, strict=False,
         rule = f"Vende tudo {rule_b}."
     return {
         "ticker": ticker, "market": market, "name": name, "kind": kind, "kindLabel": KIND_LABEL.get(kind, kind),
-        "currency": BACKTEST_MARKETS[market], "adjusted": adjusted, "strict": strict,
+        "currency": BACKTEST_MARKETS[market], "adjusted": adjusted, "strict": strict, "maxBuys": max_open,
         "rule": {"target": target * 100, "fraction": fraction * 100, "timing": timing, "text": rule},
         "period": f"{fmt_date(days[first])} a {fmt_date(days[last])}", "lastDate": days[last], "lastClose": closes[last],
         "bounds": {"min": first_day, "max": last_day, "from": days[first], "to": days[last]}, "note": note,

@@ -223,7 +223,7 @@ class SplitAdjustTest(unittest.TestCase):
     def test_unadjusted_split_is_adjusted(self):
         candles = self.series([400.0, 402.0, 400.5] + [50.0, 50.2, 49.9, 50.1, 50.3, 50.0])
         divs = [{"date": candles[1]["date"], "amount": 8.0}, {"date": candles[5]["date"], "amount": 1.0}]
-        fixed, fixed_divs = market_data.adjust_splits(candles, divs, "TEST11")
+        fixed, fixed_divs = market_data.adjust_splits(candles, divs, "TEST11", set)
         self.assertAlmostEqual(fixed[0]["c"], 50.0)
         self.assertAlmostEqual(fixed[2]["c"], 400.5 / 8)
         self.assertEqual(fixed[0]["v"], 800)
@@ -234,7 +234,21 @@ class SplitAdjustTest(unittest.TestCase):
         crash = self.series([20.0, 20.1] + [4.6, 4.5, 4.7, 4.4, 4.6, 4.5])   # −77%: não é proporção inteira
         self.assertEqual(market_data.adjust_splits(crash, [], "AMER3")[0], crash)
         back = self.series([40.0, 40.2, 20.1, 40.3, 40.1, 40.0, 40.2, 40.4])   # metade num dia e volta
-        self.assertEqual(market_data.adjust_splits(back, [], "XXXX3")[0], back)
+        self.assertEqual(market_data.adjust_splits(back, [], "XXXX3", set)[0], back)
+
+    def test_halving_on_a_market_crash_day_is_kept(self):
+        """SBFG3 em 26/10/2026: −51% num dia em que o BOVA11 caiu 14,5%, sem desdobramento."""
+        crash = self.series([11.0, 11.2, 11.36] + [5.52, 5.6, 5.1, 4.9, 4.8, 5.0])
+        day = market_data.day_of(crash[3]["date"])
+        self.assertEqual(market_data.adjust_splits(crash, [], "SBFG3", lambda: {day})[0], crash)
+        fixed = market_data.adjust_splits(crash, [], "SBFG3", set)[0]   # em dia calmo, seria desdobramento
+        self.assertAlmostEqual(fixed[0]["c"], 5.5)
+
+    def test_rally_given_back_is_not_a_split(self):
+        """JSLG3: de ~6 a ~12 em semanas e de volta a ~6 num dia não é desdobramento."""
+        closes = [6.0] * 40 + [6 + k * 0.3 for k in range(20)] + [12.0] * 6 + [6.1, 6.0, 5.9, 6.2, 6.0, 5.8]
+        candles = self.series(closes)
+        self.assertEqual(market_data.adjust_splits(candles, [], "JSLG3", set)[0], candles)
 
 
 class ClosedSessionsTest(DatabaseTestCase):
