@@ -557,16 +557,17 @@ function fillPage(key) {
     if (!nav) return;
     if (!nav.firstElementChild) nav.innerHTML = `
         <button type="button" class="btn-secondary" data-page="first" aria-label="Primeira página">«</button>
-        <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior">‹ Anterior</button>
-        <span class="pager-info" aria-live="polite"></span>
-        <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página">Próxima ›</button>
+        <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior"><span aria-hidden="true">‹</span><span class="pager-word"> Anterior</span></button>
+        <span class="pager-info" aria-live="polite"><span class="pager-page"></span><span class="pager-range"></span></span>
+        <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página"><span class="pager-word">Próxima </span><span aria-hidden="true">›</span></button>
         <button type="button" class="btn-secondary" data-page="last" aria-label="Última página">»</button>
         <label class="pager-size">Por página
             <select>${PAGE_SIZES.map(n => `<option value="${n}">${n}</option>`).join('')}</select>
         </label>`;
     nav.hidden = rows.length <= PAGE_SIZES[0];
     nav.querySelector('select').value = String(size);
-    nav.querySelector('.pager-info').innerText = `Página ${page + 1} de ${pages} · ${start + 1}–${start + shown.length} de ${rows.length}`;
+    nav.querySelector('.pager-page').textContent = `Página ${page + 1} de ${pages}`;
+    nav.querySelector('.pager-range').textContent = `${start + 1}–${start + shown.length} de ${rows.length}`;
     for (const b of nav.querySelectorAll('button[data-page]')) {
         b.disabled = b.dataset.page === 'first' || b.dataset.page === 'prev' ? page === 0 : page === pages - 1;
     }

@@ -53,6 +53,18 @@ class AnalysisTest(unittest.TestCase):
         self.assertAlmostEqual(bt["avgReturn"], (5 + (105 / 110 - 1) * 100) / 2)
         self.assertAlmostEqual(bt["winRate"], (1 + 2) / (2 + 4) * 100)
 
+    def test_max_open_buys_skips_new_signals_while_full(self):
+        opens = {221: 100, 226: 110, 231: 105, 233: 90, 236: 80}
+        ind = {"candles": [{"o": opens.get(i, 1), "h": opens.get(i, 1)} for i in range(240)]}
+        signals, exits = {220, 225, 232, 235}, {230}
+        with mock.patch.object(screener, "evaluate_setup", lambda ind, i: {"ok": i in signals, "okStrict": False}):
+            with mock.patch.object(screener, "exit_signal", lambda ind, i: i in exits):
+                free = screener.backtest_lots(ind, strict=False, fraction=0)
+                one = screener.backtest_lots(ind, strict=False, fraction=0, max_open=1)
+        self.assertEqual([lot["entry"]["price"] for lot in free], [100, 110, 90, 80])
+        # Com 1 compra aberta, o sinal a 110 é ignorado; depois da saída, volta a comprar (90), e 80 fica de fora.
+        self.assertEqual([lot["entry"]["price"] for lot in one], [100, 90])
+
     def test_partial_exit_sells_half_of_each_lot_at_the_target(self):
         opens = {221: 100, 228: 200, 229: 216, 231: 105}
         highs = {225: 111, 229: 230}

@@ -790,6 +790,26 @@ BAD_CANDLE_NEIGHBORS = 5
 SPLIT_MAX_FACTOR = 50
 SPLIT_TOLERANCE = 0.03
 SPLIT_CONFIRM = 5
+# Patamar de antes da alta recente (pregões j−60 a j−20): uma queda que só devolve uma alta de
+# semanas (JSLG3: de ~6 a 12,84 em outubro de 2026 e de volta a ~6 em 26/10, sem desdobramento)
+# volta a ele; num desdobramento de verdade o novo preço fica longe dele.
+SPLIT_PAST = (60, 20)
+# Dia de choque do mercado: o BOVA11 fechou SPLIT_MARKET_MOVE (5%) ou mais longe do fechamento
+# anterior. Em 26/10/2026 (−14,5%) várias ações caíram ~50% (JSLG3, SBFG3), sem desdobramento.
+SPLIT_MARKET_MOVE = 0.05
+SPLIT_MARKET_TICKER = "BOVA11"
+
+
+def market_shock_days() -> set:
+    """Dias (AAAA-MM-DD) em que o BOVA11 se moveu SPLIT_MARKET_MOVE ou mais; vazio sem o histórico."""
+    try:
+        candles = sorted((c for c in raw_history(SPLIT_MARKET_TICKER, "b3").get("candles") or []
+                          if c.get("close")), key=lambda c: c["date"])
+    except UpstreamError:
+        log.warning("sem o %s para conferir desdobramentos em dia de choque", SPLIT_MARKET_TICKER, exc_info=True)
+        return set()
+    return {day_of(cur["date"]) for prev, cur in zip(candles, candles[1:])
+            if abs(cur["close"] / prev["close"] - 1) >= SPLIT_MARKET_MOVE}
 
 
 def drop_bad_candles(candles: list, ticker: str = "") -> list:
@@ -825,14 +845,18 @@ def _split_factor(ratio):
     return None
 
 
-def adjust_splits(candles: list, dividends: list, ticker: str = "") -> tuple:
+def adjust_splits(candles: list, dividends: list, ticker: str = "", shock_days=None) -> tuple:
     """Ajusta desdobramentos e grupamentos que o Yahoo deixou de ajustar (SPXI11 abre a ~50 em
     22/01/2026 depois de fechar a ~400: 1 para 8). Um salto cuja abertura e fechamento batem com
     uma proporção inteira (_split_factor) e que se mantém nos SPLIT_CONFIRM pregões seguintes
     (mediana dos fechamentos a até SPLIT_TOLERANCE × 5 do novo patamar, e o patamar anterior também
-    estável) divide os preços anteriores
-    pela proporção, multiplica o volume e divide os proventos por cota anteriores."""
+    estável) e que não volta ao patamar de antes de uma alta recente (SPLIT_PAST: é a alta sendo
+    devolvida, não um desdobramento) divide os preços anteriores
+    pela proporção, multiplica o volume e divide os proventos por cota anteriores. Nem num dia de
+    choque do mercado (shock_days: função que devolve os dias, chamada só se houver um salto
+    candidato; padrão market_shock_days), quando uma queda de 50% pode ser de verdade."""
     candles, dividends = list(candles), list(dividends)
+    shocks = None
     for j in range(1, len(candles)):
         prev, cur = candles[j - 1], candles[j]
         k = _split_factor(cur["o"] / prev["c"]) if prev["c"] else None
@@ -844,6 +868,15 @@ def adjust_splits(candles: list, dividends: list, ticker: str = "") -> tuple:
         before = sorted(c["c"] for c in candles[max(0, j - SPLIT_CONFIRM):j])
         if (len(after) < 2 or abs(after[len(after) // 2] / cur["c"] - 1) > SPLIT_TOLERANCE * 5
                 or abs(before[len(before) // 2] / prev["c"] - 1) > SPLIT_TOLERANCE * 5):
+            continue
+        past = sorted(c["c"] for c in candles[max(0, j - SPLIT_PAST[0]):max(0, j - SPLIT_PAST[1])])
+        if len(past) >= SPLIT_CONFIRM and abs(past[len(past) // 2] / cur["c"] - 1) <= SPLIT_TOLERANCE * 5:
+            continue
+        if shocks is None:
+            shocks = (shock_days or market_shock_days)() if ticker.upper() != SPLIT_MARKET_TICKER else set()
+        if day_of(cur["date"]) in shocks:
+            log.warning("%s: salto de %s em %s parece desdobramento, mas foi num dia de choque do mercado:"
+                        " mantido", ticker, f"{cur['c'] / prev['c'] - 1:+.0%}", day_of(cur["date"]))
             continue
         log.warning("%s: desdobramento não ajustado pelo Yahoo em %s (%s), preços anteriores ajustados", ticker,
                     day_of(cur["date"]), f"1 para {k}" if k > 1 else f"grupamento de {round(1 / k)} para 1")

@@ -660,6 +660,7 @@ tr:hover { background-color: rgba(90, 162, 255, 0.05); }
 .pager .btn-secondary { padding: 6px 10px; }
 .pager .btn-secondary:disabled { opacity: 0.4; cursor: default; border-color: var(--border-color); color: var(--text-color); }
 .pager-info { font-size: 13px; color: var(--text-muted); padding: 0 4px; }
+.pager-range::before { content: ' · '; }
 .pager-size { margin-left: auto; font-size: 13px; color: var(--text-muted); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 /* "Por página": a mesma altura, borda e cantos dos botões ao lado, sem a seta nativa (que muda de
    navegador para navegador) e com uma seta desenhada; acende como eles no hover e no foco. */

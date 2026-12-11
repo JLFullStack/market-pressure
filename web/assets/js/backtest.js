@@ -2,7 +2,7 @@
 // (tema e gráfico de preço) e do Lightweight Charts e Chart.js (CDN), carregados antes deste script.
 //
 // O backtest inteiro é calculado no Python:
-//   GET  /api/backtest?ticker=&market=&target=&fraction=&strict=&from=&to=&amount=  (screener.backtest_view)
+//   GET  /api/backtest?ticker=&market=&target=&fraction=&strict=&from=&to=&amount=&maxBuys=  (screener.backtest_view)
 //        -> um ativo: candles, médias, lotes, marcadores, lucro acumulado e resumo
 //   POST /api/backtest/carteira  (portfolio_backtest.run)
 //        -> carteira com um único caixa: lucro de cada estratégia, BOVA11 e CDI, comparação e operações
@@ -97,7 +97,7 @@ function init() {
     if (q.get('mode') === 'carteira') {
         const fields = { universe: 'pfUniverse', tickers: 'pfTickers', topN: 'pfTopN', liquidity: 'pfLiquidity', initial: 'pfInitial', monthly: 'pfMonthly', position: 'pfPosition',
                          maxAssets: 'pfMaxAssets', cost: 'pfCost', target: 'btTarget', fraction: 'btFraction', from: 'btFrom', to: 'btTo', saida: 'btExit',
-                         momento: 'btTiming' };
+                         momento: 'btTiming', maxBuys: 'btMaxBuys' };
         for (const [key, id] of Object.entries(fields)) if (q.get(key) !== null) $(id).value = q.get(key);
         $('btStrict').checked = q.get('strict') === '1';
         $('pfCdi').checked = q.get('cdi') !== '0';
@@ -124,6 +124,7 @@ function init() {
         if (q.get('amount')) $('btAmount').value = q.get('amount');
         if (q.get('from')) $('btFrom').value = q.get('from');
         if (q.get('to')) $('btTo').value = q.get('to');
+        if (q.get('maxBuys')) $('btMaxBuys').value = q.get('maxBuys');
         $('btStrict').checked = q.get('strict') === '1';
         run();
     }
@@ -176,7 +177,8 @@ async function run() {
     const params = new URLSearchParams({
         ticker: $('btTicker').value.trim(), market: $('btMarket').value,
         target: $('btTarget').value, fraction: $('btFraction').value, amount: $('btAmount').value,
-        strict: $('btStrict').checked ? '1' : '0', saida: $('btExit').value, momento: $('btTiming').value
+        strict: $('btStrict').checked ? '1' : '0', saida: $('btExit').value, momento: $('btTiming').value,
+        maxBuys: $('btMaxBuys').value
     });
     // Período: só entra na consulta (e na URL) quando preenchido.
     if ($('btFrom').value) params.set('from', $('btFrom').value);
@@ -213,7 +215,7 @@ function render(d) {
     replayReveal($('btResult')); // resultado novo: os blocos entram de novo ao aparecer
     $('btTitle').innerText = `${d.ticker} — ${d.name}`;
     setChips($('btSubtitle'), [d.kindLabel, `${d.period} (${fmtNum(d.stats.periodSessions, 0)} pregões, ≈ ${d.stats.periodDuration})`,
-        d.rule.text, d.strict ? 'com candle de rejeição' : null]);
+        d.rule.text, d.maxBuys ? `até ${d.maxBuys} compra(s) aberta(s)` : null, d.strict ? 'com candle de rejeição' : null]);
     $('btLegend').innerHTML = priceLegend(LOT_LEGEND);
     $('btEquityLegend').innerHTML = `<span><i class="swatch-line" style="background:${COLORS.profit}"></i>${d.equityB ? `Com venda parcial (${fmtNum(d.rule.fraction, 0)}% ${d.rule.timing === 'forca' ? 'depois de' : 'em'} +${fmtNum(d.rule.target, 1)}%${d.rule.timing === 'forca' ? ', quando a alta perde força' : ''}) + regra B` : 'Estratégia escolhida'}</span>`
         + (d.equityB ? `<span><i class="swatch-line" style="background:${COLORS.profitB}"></i>Só a regra B</span>` : '');
@@ -440,7 +442,7 @@ function renderLotsChart(d) {
 
 //#region Reamostragem
 // Painel "Reamostragem" dos dois modos (prefixo bt ou pf): veredito, cartões, histograma dos
-// sorteios e o lucro sem as maiores operações. Tudo calculado no Python (backtest/reamostragem.py).
+// sorteios e o lucro sem os maiores episódios. Tudo calculado no Python (backtest/reamostragem.py).
 const RESAMPLE_BADGE = { consistente: 'badge-ok', incerto: 'badge-fill', fragil: 'badge-fill', abaixo: 'badge-hot', inconclusivo: 'badge-low' };
 
 function renderResample(p, r) {
@@ -448,15 +450,15 @@ function renderResample(p, r) {
     panel.hidden = !r;
     if (!r) return;
     const brl = (v) => fmtBRL(v);
-    $(`${p}ResampleSub`).innerText = `O resultado depende de poucas compras? ${fmtNum(r.draws, 0)} sorteios de ${fmtNum(r.trades, 0)} operações`;
+    $(`${p}ResampleSub`).innerText = `O resultado depende de poucas altas? ${fmtNum(r.draws, 0)} sorteios de ${fmtNum(r.episodes, 0)} episódio(s) · ${fmtNum(r.trades, 0)} compra(s)`;
     $(`${p}ResampleVerdict`).innerHTML = `<span class="badge ${RESAMPLE_BADGE[r.verdict.key] || 'badge-low'}">${escapeHTML(r.verdict.title)}</span> ${escapeHTML(r.verdict.text)}`;
     $(`${p}ResampleKpis`).innerHTML = [
         kpi('Lucro provável', `${brl(r.profit.low)} a ${brl(r.profit.high)}`, `no período: ${brl(r.actual)} · mediana dos sorteios ${brl(r.profit.mid)}`, '',
-            `Faixa entre o pior e o melhor resultado típico dos sorteios (${r.low}% e ${r.high}%). Quanto mais larga, mais o lucro dependeu de quais operações aconteceram.`),
+            `Faixa entre o pior e o melhor resultado típico dos sorteios (${r.low}% e ${r.high}%). Quanto mais larga, mais o lucro dependeu de quais altas aconteceram.`),
         kpi('Resultado médio por compra', `${pct(r.meanReturn.low)} a ${pct(r.meanReturn.high)}`, `mediana ${pct(r.meanReturn.mid)} · inclui as abertas`, '',
             'Faixa provável da média do resultado de cada compra, sobre o valor investido nela.'),
         kpi('Chance de prejuízo', cnt(r.lossChance, 'pctu', 0), 'sorteios com lucro abaixo de zero', r.lossChance >= 25 ? 'neg' : '',
-            'Parte dos sorteios em que a soma das operações deu prejuízo.'),
+            'Parte dos sorteios em que a soma dos episódios deu prejuízo.'),
         ...r.refs.map(x => kpi(`Chance de ficar abaixo: ${escapeHTML(x.label)}`, cnt(x.belowChance, 'pctu', 0), `${escapeHTML(x.label)} com os mesmos aportes: ${brl(x.profit)}`,
             x.belowChance >= 50 ? 'neg' : '', 'Parte dos sorteios em que a estratégia lucrou menos que a referência no mesmo período.'))
     ].join('');
@@ -468,7 +470,7 @@ function renderResample(p, r) {
             <td class="r nowrap">${w.share === null ? '—' : `${fmtNum(w.share, 0)}%`}</td>
             <td>${refs.map(x => `<span class="badge ${w.beats[x.key] ? 'badge-ok' : 'badge-hot'}">${w.beats[x.key] ? '✓' : '✗'} ${escapeHTML(x.key === 'zero' ? 'lucro' : x.label)}</span>`).join(' ')}</td>
         </tr>`).join('')
-        : '<tr><td colspan="4" class="empty-row">Poucas operações com lucro para tirar.</td></tr>';
+        : '<tr><td colspan="4" class="empty-row">Poucos episódios com lucro para tirar.</td></tr>';
     // Histograma: barras abaixo da primeira referência (ou de zero) em vermelho.
     const line = r.refs.length ? r.refs[0].profit : 0;
     const bins = r.histogram;
@@ -541,7 +543,8 @@ function pageRows(name, items) {
     const start = page * size;
     const rows = items.slice(start, start + size);
     nav.hidden = items.length <= PAGE_SIZES[0];
-    nav.querySelector('.pager-info').innerText = `Página ${page + 1} de ${pages} · ${start + 1}–${start + rows.length} de ${items.length}`;
+    nav.querySelector('.pager-page').textContent = `Página ${page + 1} de ${pages}`;
+    nav.querySelector('.pager-range').textContent = `${start + 1}–${start + rows.length} de ${items.length}`;
     for (const b of nav.querySelectorAll('button[data-page]')) {
         b.disabled = b.dataset.page === 'first' || b.dataset.page === 'prev' ? page === 0 : page === pages - 1;
     }
@@ -553,7 +556,7 @@ function pageRows(name, items) {
 function portfolioBody() {
     return {
         universe: $('pfUniverse').value, tickers: $('pfTickers').value, initial: $('pfInitial').value, monthly: $('pfMonthly').value,
-        position: $('pfPosition').value, maxAssets: $('pfMaxAssets').value, topN: $('pfTopN').value, liquidity: $('pfLiquidity').value,
+        position: $('pfPosition').value, maxAssets: $('pfMaxAssets').value, maxBuys: $('btMaxBuys').value, topN: $('pfTopN').value, liquidity: $('pfLiquidity').value,
         cost: $('pfCost').value, target: $('btTarget').value,
         fraction: $('btFraction').value, from: $('btFrom').value, to: $('btTo').value, strict: $('btStrict').checked, cdi: $('pfCdi').checked, ir: $('pfTax').checked,
         saida: $('btExit').value, momento: $('btTiming').value, indicacao: $('pfAdvice').checked, alocacao: $('pfAlloc').value,
@@ -713,6 +716,7 @@ function renderPortfolio(d) {
     setChips($('pfSubtitle'), [`${d.period} (${fmtNum(d.sessions, 0)} pregões, ≈ ${d.duration})`, `Top ${p.topN} do ranking`,
         `capital inicial ${fmtBRL(p.initial)}` + (p.monthly > 0 ? ` + ${fmtBRL(p.monthly)} por mês` : ''),
         `${fmtNum(p.position, 0)}% do patrimônio por compra`, `até ${p.maxAssets} ativos`,
+        p.maxBuys ? `até ${p.maxBuys} compra(s) aberta(s) por ativo` : null,
         `liquidez mínima ${$('pfLiquidity').querySelector(`option[value="${p.liquidity}"]`)?.textContent || p.liquidity}`,
         `custo ${fmtNum(p.cost, 2)}% por operação`, p.cdi ? 'caixa no CDI' : null, p.tax ? 'com imposto de renda' : null,
         p.strict ? 'com candle de rejeição' : null]);

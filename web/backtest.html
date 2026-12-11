@@ -181,6 +181,16 @@
                         <label class="field"><span>Até <span class="tip" tabindex="0" data-tip="Fim do período: o que estiver aberto nesta data é avaliado pelo fechamento dela. Em branco = até o último pregão fechado." aria-label="Ajuda: Fim do período: o que estiver aberto nesta data é avaliado pelo fechamento dela. Em branco = até o último pregão fechado.">?</span></span>
                         <input type="date" id="btTo" class="select">
                     </label>
+                        <label class="field"><span>Máx. de compras abertas por ativo <span class="tip" tabindex="0" data-tip="Quantas compras do mesmo ativo podem estar abertas ao mesmo tempo. Sem limite = a estratégia de hoje: recompra a cada novo recuo, a 5% ou mais das compras abertas. Com limite, um novo sinal é ignorado enquanto houver essa quantidade de compras ainda não vendidas pela regra B. Serve para testar se as últimas compras de cada alta, mais caras, valem a pena." aria-label="Ajuda: Quantas compras do mesmo ativo podem estar abertas ao mesmo tempo. Sem limite = a estratégia de hoje: recompra a cada novo recuo, a 5% ou mais das compras abertas. Com limite, um novo sinal é ignorado enquanto houver essa quantidade de compras ainda não vendidas pela regra B. Serve para testar se as últimas compras de cada alta, mais caras, valem a pena.">?</span></span>
+                        <select id="btMaxBuys" class="select">
+                            <option value="0">Sem limite</option>
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                            <option value="4">4</option>
+                            <option value="5">5</option>
+                        </select>
+                    </label>
                     </div>
                     <div class="bt-checks">
                         <label class="toggle" data-mode="carteira" hidden><input type="checkbox" id="pfAdvice" checked> Seguir a Indicação do Screener <span class="tip" tabindex="0" data-tip="Como na vida real: pula as compras que o Screener indicaria AGUARDAR (ações com tendência fraca ou mais fracas que o Ibovespa em 6 meses; os internacionais não são filtrados) e compra uma fatia 1,5x maior quando a compra tem prioridade (Top 5 do tipo ou Score 65 ou mais)." aria-label="Ajuda: Como na vida real: pula as compras que o Screener indicaria AGUARDAR (ações com tendência fraca ou mais fracas que o Ibovespa em 6 meses; os internacionais não são filtrados) e compra uma fatia 1,5x maior quando a compra tem prioridade (Top 5 do tipo ou Score 65 ou mais).">?</span></label>
@@ -249,7 +259,7 @@
 
         <div class="panel" data-reveal id="btResamplePanel" hidden>
             <div class="panel-head">
-                <div class="panel-title"><span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg></span><h2>Reamostragem <span class="tip" tabindex="0" data-tip="Sorteia as operações deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas compras. Mostra a faixa provável do lucro e quanto ele depende das maiores operações." aria-label="Ajuda: Sorteia as operações deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas compras. Mostra a faixa provável do lucro e quanto ele depende das maiores operações.">?</span></h2></div>
+                <div class="panel-title"><span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg></span><h2>Reamostragem <span class="tip" tabindex="0" data-tip="Sorteia os episódios deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas altas. Episódio = as compras de um ativo vendidas juntas na mesma saída, que não são independentes. Mostra a faixa provável do lucro e quanto ele depende dos maiores episódios." aria-label="Ajuda: Sorteia os episódios deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas altas. Episódio = as compras de um ativo vendidas juntas na mesma saída, que não são independentes. Mostra a faixa provável do lucro e quanto ele depende dos maiores episódios.">?</span></h2></div>
                 <span class="small muted" id="btResampleSub"></span>
             </div>
             <p class="bt-compare resample-verdict" id="btResampleVerdict" role="status"></p>
@@ -260,7 +270,7 @@
                     <div class="chart-wrap chart-small" data-reveal="late"><canvas id="btResampleChart" role="img" aria-label="Quantos sorteios deram cada faixa de lucro"></canvas></div>
                 </div>
                 <div>
-                    <h3 class="bt-subhead">Sem as maiores operações</h3>
+                    <h3 class="bt-subhead">Sem os maiores episódios</h3>
                     <div class="table-container">
                         <table>
                             <thead><tr><th>Tirando</th><th class="r">Lucro</th><th class="r">Peso no lucro</th><th>Ainda supera?</th></tr></thead>
@@ -271,8 +281,9 @@
             </div>
             <ul class="notes">
                 <li><strong>Faixa provável</strong>: entre o pior e o melhor resultado típico dos sorteios (5% e 95%); o lucro real do período aparece no gráfico.</li>
-                <li><strong>Sem as maiores</strong>: o lucro tirando as operações que mais ganharam, como se não tivessem acontecido.</li>
-                <li>Sortear operações <strong>ignora a ordem e o caixa de cada dia</strong>: mede quanto o resultado depende de poucos ganhos, não é uma nova simulação.</li>
+                <li><strong>Episódio</strong>: as compras de um mesmo ativo vendidas na mesma saída (as ainda abertas de um ativo formam um). Elas sobem e caem juntas, então contam como um sorteio só.</li>
+                <li><strong>Sem os maiores</strong>: o lucro tirando os episódios que mais ganharam, como se não tivessem acontecido.</li>
+                <li>Sortear episódios <strong>ignora a ordem e o caixa de cada dia</strong>: mede quanto o resultado depende de poucos ganhos, não é uma nova simulação.</li>
                 <li>Os sorteios usam uma semente fixa: o mesmo backtest sempre dá a mesma resposta.</li>
             </ul>
         </div>
@@ -308,9 +319,9 @@
             </div>
             <nav class="pager" id="lotsPager" aria-label="Páginas da tabela de lotes" hidden>
                 <button type="button" class="btn-secondary" data-page="first" aria-label="Primeira página">«</button>
-                <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior">‹ Anterior</button>
-                <span class="pager-info" aria-live="polite"></span>
-                <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página">Próxima ›</button>
+                <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior"><span aria-hidden="true">‹</span><span class="pager-word"> Anterior</span></button>
+                <span class="pager-info" aria-live="polite"><span class="pager-page"></span><span class="pager-range"></span></span>
+                <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página"><span class="pager-word">Próxima </span><span aria-hidden="true">›</span></button>
                 <button type="button" class="btn-secondary" data-page="last" aria-label="Última página">»</button>
                 <label class="pager-size">Por página
                     <select>
@@ -411,7 +422,7 @@
 
         <div class="panel" data-reveal id="pfResamplePanel" hidden>
             <div class="panel-head">
-                <div class="panel-title"><span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg></span><h2>Reamostragem <span class="tip" tabindex="0" data-tip="Sorteia as operações deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas compras. Mostra a faixa provável do lucro e quanto ele depende das maiores operações." aria-label="Ajuda: Sorteia as operações deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas compras. Mostra a faixa provável do lucro e quanto ele depende das maiores operações.">?</span></h2></div>
+                <div class="panel-title"><span class="icon-chip" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1.2"/><circle cx="15" cy="15" r="1.2"/><circle cx="15" cy="9" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg></span><h2>Reamostragem <span class="tip" tabindex="0" data-tip="Sorteia os episódios deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas altas. Episódio = as compras de um ativo vendidas juntas na mesma saída, que não são independentes. Mostra a faixa provável do lucro e quanto ele depende dos maiores episódios." aria-label="Ajuda: Sorteia os episódios deste resultado, com reposição, 2.000 vezes: cada sorteio é um período com outra mistura das mesmas altas. Episódio = as compras de um ativo vendidas juntas na mesma saída, que não são independentes. Mostra a faixa provável do lucro e quanto ele depende dos maiores episódios.">?</span></h2></div>
                 <span class="small muted" id="pfResampleSub"></span>
             </div>
             <p class="bt-compare resample-verdict" id="pfResampleVerdict" role="status"></p>
@@ -422,7 +433,7 @@
                     <div class="chart-wrap chart-small" data-reveal="late"><canvas id="pfResampleChart" role="img" aria-label="Quantos sorteios deram cada faixa de lucro"></canvas></div>
                 </div>
                 <div>
-                    <h3 class="bt-subhead">Sem as maiores operações</h3>
+                    <h3 class="bt-subhead">Sem os maiores episódios</h3>
                     <div class="table-container">
                         <table>
                             <thead><tr><th>Tirando</th><th class="r">Lucro</th><th class="r">Peso no lucro</th><th>Ainda supera?</th></tr></thead>
@@ -433,8 +444,9 @@
             </div>
             <ul class="notes">
                 <li><strong>Faixa provável</strong>: entre o pior e o melhor resultado típico dos sorteios (5% e 95%); o lucro real do período aparece no gráfico.</li>
-                <li><strong>Sem as maiores</strong>: o lucro tirando as operações que mais ganharam, como se não tivessem acontecido.</li>
-                <li>Sortear operações <strong>ignora a ordem e o caixa de cada dia</strong> (na carteira, as compras crescem com o patrimônio; CDI do caixa e imposto ficam fixos): mede quanto o resultado depende de poucos ganhos, não é uma nova simulação.</li>
+                <li><strong>Episódio</strong>: as compras de um mesmo ativo vendidas na mesma saída (as ainda abertas de um ativo formam um). Elas sobem e caem juntas, então contam como um sorteio só.</li>
+                <li><strong>Sem os maiores</strong>: o lucro tirando os episódios que mais ganharam, como se não tivessem acontecido.</li>
+                <li>Sortear episódios <strong>ignora a ordem e o caixa de cada dia</strong> (na carteira, as compras crescem com o patrimônio; CDI do caixa e imposto ficam fixos): mede quanto o resultado depende de poucos ganhos, não é uma nova simulação.</li>
                 <li>Os sorteios usam uma semente fixa: o mesmo backtest sempre dá a mesma resposta.</li>
             </ul>
         </div>
@@ -520,9 +532,9 @@
             </div>
             <nav class="pager" id="pfTradesPager" aria-label="Páginas da tabela de operações" hidden>
                 <button type="button" class="btn-secondary" data-page="first" aria-label="Primeira página">«</button>
-                <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior">‹ Anterior</button>
-                <span class="pager-info" aria-live="polite"></span>
-                <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página">Próxima ›</button>
+                <button type="button" class="btn-secondary" data-page="prev" aria-label="Página anterior"><span aria-hidden="true">‹</span><span class="pager-word"> Anterior</span></button>
+                <span class="pager-info" aria-live="polite"><span class="pager-page"></span><span class="pager-range"></span></span>
+                <button type="button" class="btn-secondary" data-page="next" aria-label="Próxima página"><span class="pager-word">Próxima </span><span aria-hidden="true">›</span></button>
                 <button type="button" class="btn-secondary" data-page="last" aria-label="Última página">»</button>
                 <label class="pager-size">Por página
                     <select>

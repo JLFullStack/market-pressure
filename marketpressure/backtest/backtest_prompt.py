@@ -138,6 +138,9 @@ entrada ganhou de sorteios aleatórios: poucos ganhos grandes decidem o resultad
 reduziu o lucro da carteira.
 - **Pressão sozinha** (garrafa cheia) não antecipou compras melhores; ela vale dentro do Score.
 - **Candle de rejeição obrigatório** não ajudou.
+- **Formato de "U" e "U invertido"** (dezembro de 2026; parábola nos 30 fechamentos antes do sinal, ações, 10 anos, compra a compra): as compras feitas num U invertido (alta perdendo força) renderam o mesmo que as feitas num U (ganhando força) — diferenças de 1 ponto que mudam de lado entre 2017–2021 e 2022–2026. Vender no primeiro U invertido abaixo da MM50 disparou em quase toda compra, rendeu menos em 2017–2021 (+2,9% contra +5,8%) e mais em 2022–2026 (−0,6% contra −3,0%), e 56% das vezes o preço voltou 5% acima da venda em 30 pregões. O formato sozinho não separa recuo de queda.
+- **Antecipar a venda com o U invertido e a previsão do cruzamento** (dezembro de 2026; fechamento abaixo das três médias, MM50 ainda acima da MM200, encontro projetado em até 10 ou 20 pregões, ações, compra a compra): o caso acontece antes de quase toda venda pela regra B (67–88% das compras). Com 20 pregões, a média por compra caiu de +5,8% para +1,5% em 2017–2021 e melhorou só de −3,0% para −2,4% em 2022–2026; com 10 pregões, +5,8% para +4,5% e −3,0% para −3,1%. Quando o cruzamento vem, a queda já aconteceu e vender antes economiza pouco; quando não vem (10–33% dos casos), a volta perdida custa muito mais.
+- **Limite de compras abertas por ativo** (dezembro de 2026; 50/50, fatia 10%, Indicação, CDI e IR; opção "Máx. de compras abertas por ativo"): máximo de 2 ganhou de "sem limite" em 4 de 8 inícios (mediana 17,7% contra 17,4% ao ano, pior início 11,6% contra 14,2%) e em 3 de 7 janelas de 3 anos (mediana 15,1% contra 23,0%); máximo de 3 em só 2 de 8 e 2 de 7. Não passou. Num ativo só, as últimas compras de cada alta costumam perder, mas na carteira a fatia e as metas já limitam as recompras, e cortar compras tira também as que pagam.
 - **Small caps** (menos de R$ 17 milhões negociados por dia) renderam cerca de +0,2% por compra; \
 fatia menor ou exigir prioridade para elas não melhorou a carteira.
 - **Liquidez mínima**: R$ 5 milhões foi melhor em 2017–2026 e R$ 2 milhões foi melhor desde 2022 — \
@@ -270,6 +273,7 @@ def _params_lines(p, universe):
                      + ", ".join(f"{st.GROUPS.get(g, g)} {fmt_num(v, 0)}%" for g, v in p["classes"].items()))
     else:
         lines.append(f"- Máximo de ativos diferentes ao mesmo tempo: {p['maxAssets']}")
+    lines.append(_max_buys_line(p.get("maxBuys")))
     lines += _exit_lines(p)
     lines += [
         f"- Seguir a Indicação do Screener: {'sim' if p['advice'] else 'não'}",
@@ -283,6 +287,14 @@ def _params_lines(p, universe):
         "- Proventos entram no caixa na data-ex. Empresas que saíram da bolsa não estão nos dados (viés de sobrevivência).",
     ]
     return lines
+
+
+def _max_buys_line(max_buys):
+    """Linha do máximo de compras abertas por ativo (opção da aba Backtest; 0 = sem limite)."""
+    if not max_buys:
+        return "- Compras abertas no mesmo ativo: sem limite (recompra a cada novo recuo, a 5% ou mais das abertas)"
+    return (f"- Compras abertas no mesmo ativo: no máximo {max_buys} (teste: a estratégia do app não tem esse limite; "
+            "um novo sinal no ativo com esse número de compras ainda abertas é ignorado)")
 
 
 def _options():
@@ -301,6 +313,7 @@ Brasil e Internacionais, em %).
 parcial quando a alta perder força + regra B, ou só a regra B) ou "Informada aqui" (alvo, parte vendida e **momento da venda \
 parcial** — no alvo ou quando a alta perder força — para todos; parte 0 = só a regra B).
 - **Período**: datas De e Até (o histórico começa em 2017).
+- **Máx. de compras abertas por ativo** (os dois modos): sem limite (padrão, a estratégia de hoje) ou de 1 a {sc.MAX_OPEN_BUYS}; com o limite, um novo sinal no ativo é ignorado enquanto houver essa quantidade de compras ainda não vendidas pela regra B.
 - **Opções**: seguir a Indicação do Screener, caixa rende CDI, exigir candle de rejeição, descontar imposto de renda.
 - **Testar robustez**: a mesma configuração em vários períodos — "cada ano até o fim" ou janelas de 2, 3 ou 5 anos — \
 com o placar contra BOVA11, IVVB11, os índices na proporção das metas, CDI e a regra B sozinha.
@@ -322,7 +335,10 @@ def _resampling_lines(r):
     """Seção da reamostragem das operações (backtest/reamostragem.py), ou nada sem ela."""
     if not r:
         return []
-    lines = ["", f"# Reamostragem das operações ({r['draws']} sorteios com reposição das {r['trades']} operações, semente fixa)", "",
+    lines = ["", f"# Reamostragem das operações ({r['draws']} sorteios com reposição dos {r['episodes']} episódios, "
+             f"{r['trades']} compras, semente fixa)", "",
+             "- Episódio = as compras de um mesmo ativo vendidas na mesma saída (as abertas de um ativo formam um): "
+             "sobem e caem juntas, então cada episódio é um sorteio, não cada compra.",
              f"- Veredito do app: {r['verdict']['title']}. {r['verdict']['text']}",
              f"- Lucro: {fmt_brl(r['actual'])} no período; faixa provável ({r['low']}% a {r['high']}%) de "
              f"{fmt_brl(r['profit']['low'])} a {fmt_brl(r['profit']['high'])}, mediana {fmt_brl(r['profit']['mid'])}",
@@ -333,8 +349,8 @@ def _resampling_lines(r):
     names = {x["key"]: x["label"] for x in r["refs"]} | {"zero": "zero"}
     for w in r["withoutTop"]:
         beats = ", ".join(f"{'acima de' if ok else 'abaixo de'} {names.get(k, k)}" for k, ok in w["beats"].items())
-        lines.append(f"- Sem {'a maior' if w['n'] == 1 else f'as {w["n"]} maiores'} ({'; '.join(w['names'])}): lucro {fmt_brl(w['profit'])} ({beats})")
-    lines.append("- Limite: sortear operações ignora a ordem e o caixa de cada dia; mede a dependência de poucos ganhos, "
+        lines.append(f"- Sem {'o maior episódio' if w['n'] == 1 else f'os {w["n"]} maiores episódios'} ({'; '.join(w['names'])}): lucro {fmt_brl(w['profit'])} ({beats})")
+    lines.append("- Limite: sortear episódios ignora a ordem e o caixa de cada dia; mede a dependência de poucos ganhos, "
                  "não é uma nova simulação.")
     return lines
 
@@ -352,6 +368,7 @@ def build_single(view, exit_mode):
              f"- Saída ({'regra do tipo do ativo nas Configurações' if exit_mode == 'config' else 'alvo e parte escolhidos à mão'}): {rule['text']}",
              f"- Candle de rejeição obrigatório: {'sim' if view['strict'] else 'não'}",
              f"- Cada sinal compra {money(s['amount'])}; todos os sinais são seguidos (sem limite de capital).",
+             _max_buys_line(view.get("maxBuys")),
              "- Sem custos, impostos nem proventos." + (" Preços ajustados por proventos (fundo listado)." if view["adjusted"] else "")]
     if view.get("note"):
         lines.append(f"- Observação: {view['note']}")

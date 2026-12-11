@@ -69,12 +69,16 @@
     .ring { width: 44px; height: 44px; }
     .result-head .icon-chip { display: none; }
     .result-head h2 { font-size: 15px; }
-    /* Paginação: a página atual numa linha, os quatro botões lado a lado (« e » estreitos,
-       Anterior e Próxima dividindo o resto) e "Por página" embaixo. */
-    .pager { display: grid; grid-template-columns: auto 1fr 1fr auto; gap: 8px; }
-    .pager .btn-secondary { min-height: 40px; padding: 6px 12px; }
-    .pager-info { grid-column: 1 / -1; order: -1; text-align: center; padding: 0; }
-    .pager-size { grid-column: 1 / -1; margin-left: 0; justify-content: center; }
+    /* Paginação: uma linha com « ‹ e › » quadrados (só os símbolos) e, no meio, a página e o
+       intervalo em duas linhas; "Por página" embaixo, separado por uma linha. */
+    .pager { display: grid; grid-template-columns: 40px 40px 1fr 40px 40px; gap: 6px; align-items: center; }
+    .pager .btn-secondary { min-height: 40px; padding: 0; font-size: 16px; }
+    .pager-word { display: none; }
+    .pager-info { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0; line-height: 1.35; }
+    .pager-page { color: var(--text-color); font-weight: 600; }
+    .pager-range { font-size: 12px; }
+    .pager-range::before { content: none; }
+    .pager-size { grid-column: 1 / -1; margin-left: 0; justify-content: center; padding-top: 10px; margin-top: 4px; border-top: 1px solid var(--border-color); }
     .pager-size select { height: 40px; }
 }
 /* #endregion */
