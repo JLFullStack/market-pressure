@@ -541,7 +541,8 @@ function pageRows(name, items) {
     const start = page * size;
     const rows = items.slice(start, start + size);
     nav.hidden = items.length <= PAGE_SIZES[0];
-    nav.querySelector('.pager-info').innerText = `Página ${page + 1} de ${pages} · ${start + 1}–${start + rows.length} de ${items.length}`;
+    nav.querySelector('.pager-page').textContent = `Página ${page + 1} de ${pages}`;
+    nav.querySelector('.pager-range').textContent = `${start + 1}–${start + rows.length} de ${items.length}`;
     for (const b of nav.querySelectorAll('button[data-page]')) {
         b.disabled = b.dataset.page === 'first' || b.dataset.page === 'prev' ? page === 0 : page === pages - 1;
     }

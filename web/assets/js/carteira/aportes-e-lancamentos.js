@@ -12,6 +12,13 @@ const AMOUNT_DELAY_MS = 250; // espera após a digitação do valor do aporte an
 const ENTRY_PILL = { compra: 'badge-ok', aporte: 'badge-info', venda: 'badge-hot', resgate: 'badge-fill' };
 // Sentido do dinheiro do lançamento (entra na carteira ou sai dela) → cor do ponto e seta da pílula.
 const ENTRY_DIRECTION = { compra: 'in', aporte: 'in', venda: 'out', resgate: 'out', valor: 'update' };
+// Filtro do histórico: rótulo, o kind dos lançamentos que mostra (null = todos) e o texto da tabela vazia.
+const HISTORY_FILTER_KEY = 'marketpressure_historico_filtro';
+const HISTORY_FILTERS = {
+    todos: { label: 'Todos', kind: null, empty: 'Nenhum lançamento.' },
+    ativos: { label: 'Ativos', kind: 'tx', empty: 'Nenhuma operação de ativo.' },
+    renda: { label: 'Renda fixa', kind: 'fi', empty: 'Nenhum lançamento de renda fixa.' },
+};
 const ENTRY_ARROW = {
     in: '<svg class="entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>',
     out: '<svg class="entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7L7 17M15 17H7V9"/></svg>',
@@ -65,6 +72,9 @@ function setupAportes() {
     $('fiNewForm').addEventListener('submit', submitFixedIncomeItem);
     $('fiEntryForm').addEventListener('submit', submitFixedIncomeEntry);
     $('historyBody').addEventListener('click', onHistoryClick);
+    try { state.historyFilter = localStorage.getItem(HISTORY_FILTER_KEY); } catch (e) { /* sem preferência salva */ }
+    if (!HISTORY_FILTERS[state.historyFilter]) state.historyFilter = 'todos';
+    $('historyFilter').addEventListener('click', onHistoryFilter);
     $('aporteAmount').addEventListener('input', onAporteInput);
     $('aporteMode').addEventListener('change', onAporteInput);
     $('aporteBase').addEventListener('change', () => {
@@ -641,8 +651,16 @@ async function confirmBatch() {
 //#region Histórico de lançamentos
 // Histórico de lançamentos (já em ordem do mais recente por data e hora de registro, vindo da
 // estrutura da carteira), paginado. A hora (r.time) só existe nos lançamentos registrados com ela.
+// O filtro (Todos, Ativos, Renda fixa) só escolhe as linhas pelo kind que o servidor já manda.
 function renderHistory(st) {
-    const rows = (st?.history || []).map(r => r.kind === 'tx' ? {
+    state.historyStructure = st;
+    const all = st?.history || [];
+    const filter = HISTORY_FILTERS[state.historyFilter] || HISTORY_FILTERS.todos;
+    $('historyFilter').innerHTML = Object.entries(HISTORY_FILTERS).map(([key, f]) => {
+        const count = f.kind ? all.filter(r => r.kind === f.kind).length : all.length;
+        return `<button type="button" data-filter="${key}" aria-pressed="${f === filter}">${f.label} (${count})</button>`;
+    }).join('');
+    const rows = all.filter(r => !filter.kind || r.kind === filter.kind).map(r => r.kind === 'tx' ? {
         ...r, qty: fmtQty(r.quantity), price: fmtMoney(r.price, r.currency),
         total: fmtMoney(r.gross, r.currency) + (r.fees ? `<div class="small muted">taxas ${fmtMoney(r.fees, r.currency)}</div>` : '')
             + (r.fx !== 1 ? `<div class="small muted">câmbio ${fmtNum(r.fx, 4)} · ${fmtBRL(r.flowBRL)}</div>` : '')
@@ -667,7 +685,17 @@ function renderHistory(st) {
             <td class="c"><button type="button" class="icon-btn icon-danger" data-kind="${r.kind}" data-id="${escapeHTML(r.id)}" ${r.item ? `data-item="${escapeHTML(r.item)}"` : ''}
                 title="Excluir" aria-label="Excluir ${r.type.toLowerCase()} de ${escapeHTML(r.asset)} em ${fmtDate(r.date)}"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="lid"><path d="M4 7h16M9 7V4h6v3"/></g><path d="M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button></td>
         </tr>`;
-    }), `<tr><td colspan="7" class="empty-row">Nenhum lançamento.</td></tr>`);
+    }), `<tr><td colspan="7" class="empty-row">${filter.empty}</td></tr>`);
+}
+
+// Troca o filtro do histórico: volta à primeira página e redesenha, sem nova requisição.
+function onHistoryFilter(ev) {
+    const key = ev.target.closest?.('button[data-filter]')?.dataset.filter;
+    if (!HISTORY_FILTERS[key] || key === state.historyFilter) return;
+    state.historyFilter = key;
+    try { localStorage.setItem(HISTORY_FILTER_KEY, key); } catch (e) { /* preferência não salva */ }
+    state.pages.history = 0;
+    renderHistory(state.historyStructure);
 }
 
 async function onHistoryClick(ev) {
